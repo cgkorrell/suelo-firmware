@@ -1,0 +1,4 @@
+PrivateConfig.h
+build/
+*.bin
+*.elf

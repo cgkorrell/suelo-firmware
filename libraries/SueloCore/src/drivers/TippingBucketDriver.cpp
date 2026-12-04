@@ -1,0 +1,2 @@
+#include "TippingBucketDriver.h"
+namespace suelo {void TippingBucketDriver::begin(int pin){pinMode(pin,INPUT_PULLUP);attachInterruptArg(pin,edge,this,FALLING);}void IRAM_ATTR TippingBucketDriver::edge(void* arg){auto* p=static_cast<TippingBucketDriver*>(arg);uint32_t now=micros();portENTER_CRITICAL_ISR(&p->mux);if(!p->seen||now-p->last>=50000){++p->tips;p->last=now;p->seen=true;}portEXIT_CRITICAL_ISR(&p->mux);}uint32_t TippingBucketDriver::count(){portENTER_CRITICAL(&mux);uint32_t n=tips;portEXIT_CRITICAL(&mux);return n;}}

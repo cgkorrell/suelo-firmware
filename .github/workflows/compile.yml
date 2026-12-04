@@ -1,0 +1,23 @@
+name: Compile firmware
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: [AWG1, AWG2, PowerMonitor]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - run: |
+          arduino-cli config init
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.3.0 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli lib install "OneWire@2.3.8" "HX711@0.7.5"
+      - run: arduino-cli compile --fqbn esp32:esp32:esp32 --libraries libraries --output-dir build/${{ matrix.app }} apps/${{ matrix.app }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.app }}
+          path: build/${{ matrix.app }}
