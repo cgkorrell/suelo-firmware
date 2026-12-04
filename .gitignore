@@ -2,3 +2,7 @@ PrivateConfig.h
 build/
 *.bin
 *.elf
+# External Arduino libraries
+/libraries/*
+!/libraries/SueloCore/
+!/libraries/SueloCore/**

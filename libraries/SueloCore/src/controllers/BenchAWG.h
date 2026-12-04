@@ -8,20 +8,140 @@
 #include "../drivers/DS18B20Driver.h"
 #include "../drivers/HX711Driver.h"
 #include "../drivers/FanDriver.h"
-#include "../drivers/SDCardDriver.h"
-#include "../drivers/TippingBucketDriver.h"
-#include "../telemetry/AWGTelemetry.h"
+#include "../drivers/ZAFRODriver.h"
 #include "../config/SystemConfig.h"
 namespace suelo {
 struct AWGPins {int sda,scl,jtmp,jfan,hxDat,hxClk,fan,tip,sdCs,sdClk,sdMosi,sdMiso,zafTx,zafRx;};
-class BenchAWG {public: void begin(const AWGPins& p,const char* id){pinMode(p.zafTx,INPUT);pinMode(p.zafRx,INPUT);fan.begin(p.fan);if(!registry.load(id))Serial.println("Registry persistence unavailable");wirePins=p;wireRetry=millis()-2000;tmp.begin(p.jtmp,Bus::JTMP,registry);earth.begin(p.jfan,Bus::JFAN,registry);hx.begin(p.hxDat,p.hxClk);tip.begin(p.tip);sd.begin(p.sdCs,p.sdClk,p.sdMosi,p.sdMiso);Serial.println("BENCH ONLY; outputs disabled. Commands: inventory, bind ROLE ROM, unbind ROLE, tare, cal GRAMS, sd test");}
-void update(){if(!wireReady&&millis()-wireRetry>=2000){wireRetry=millis();wireReady=Wire.begin(wirePins.sda,wirePins.scl,100000);if(wireReady){Wire.setTimeOut(50);inlet.begin(Wire,0x44);outlet.begin(Wire,0x45);}}if(wireReady){inlet.update();outlet.update();}tmp.update();earth.update();hx.update();fan.update();commands();if(millis()-lastPrint>=SystemConfig::PRINT_INTERVAL_MS){lastPrint=millis();snapshot();report();}}
-private: AWGPins wirePins{};bool wireReady=false;uint32_t wireRetry=0,lastPrint=0;SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;HX711Driver hx;FanDriver fan;SDCardDriver sd;TippingBucketDriver tip;AWGTelemetry data;char line[100]={};size_t len=0;bool overflow=false;
-void snapshot(){data.inletC=inlet.temperature;data.inletRH=inlet.humidity;data.outletC=outlet.temperature;data.outletRH=outlet.humidity;for(int i=0;i<6;i++)data.ds[i]=(i<3?tmp:earth).readings[i];data.weightG=hx.grams;data.tips=tip.count();}
-void printReading(const char* name,const Reading& r){Serial.printf("%s: ",name);if(r.fresh(6000))Serial.printf("%.3f",r.value);else Serial.print("UNAVAILABLE");Serial.printf(" | OK=%lu FAIL=%lu\n",(unsigned long)r.health.ok,(unsigned long)r.health.fail);}
-void report(){printReading("SHT_INLET_C",data.inletC);printReading("SHT_INLET_RH",data.inletRH);printReading("SHT_OUTLET_C",data.outletC);printReading("SHT_OUTLET_RH",data.outletRH);for(int i=0;i<6;i++)printReading(roleName(Role(i)),data.ds[i]);Serial.printf("HX raw=%ld valid=%d job=%d; tips=%lu\n",hx.raw,hx.health.valid,hx.busy(),(unsigned long)data.tips);printReading("HX_GRAMS",data.weightG);}
-static int parseRole(const char* n){for(int i=0;i<6;i++)if(!strcmp(n,roleName(Role(i))))return i;return -1;}
-static bool parseROM(const char* s,uint8_t* rom){if(strlen(s)!=23)return false;for(int i=0;i<8;i++){unsigned v;char c[3]={s[i*3],s[i*3+1],0};if(!isxdigit(c[0])||!isxdigit(c[1])||(i<7&&s[i*3+2]!='-')||sscanf(c,"%x",&v)!=1)return false;rom[i]=v;}return true;}
-void command(){if(!strcmp(line,"inventory")){Serial.println("JTMP:");tmp.printInventory(Serial);Serial.println("JFAN:");earth.printInventory(Serial);}else if(!strcmp(line,"tare"))Serial.println(hx.tare()?"Tare started":"Busy");else if(!strncmp(line,"cal ",4)){char* end;float g=strtof(line+4,&end);Serial.println(*end==0&&hx.calibrate(g)?"Calibration started":"Rejected");}else if(!strcmp(line,"sd test"))Serial.println(sd.selfTest()?"SD PASS":"SD FAIL");else if(!strncmp(line,"bind ",5)){char role[32],romText[32],extra;uint8_t rom[8];int i=-1;if(sscanf(line+5,"%31s %31s %c",role,romText,&extra)==2&&(i=parseRole(role))>=0&&parseROM(romText,rom)&&(i<3?tmp:earth).observed(rom)&&registry.assign(Role(i),i<3?Bus::JTMP:Bus::JFAN,rom))Serial.println("Saved; applies on next scan");else Serial.println("Rejected: verify role, ROM, bus, inventory and uniqueness");}else if(!strncmp(line,"unbind ",7)){int i=parseRole(line+7);Serial.println(i>=0&&registry.clear(Role(i))?"Factory aliases restored":"Rejected");}else Serial.println("Unknown command");}
-void commands(){while(Serial.available()){char c=Serial.read();if(c=='\r'||c=='\n'){if(len&&!overflow){line[len]=0;command();}len=0;overflow=false;}else if(len<sizeof line-1&&!overflow)line[len++]=c;else overflow=true;}}
-};}
+// Manual bench coordinator; no automatic thermal/humidity control.
+class BenchAWG {
+public:
+  void begin(const AWGPins& p,const char* id){
+    wirePins=p;
+    fan.begin(p.fan);
+    if(!registry.load(id))Serial.println("Registry persistence unavailable");
+    wireRetry=millis()-2000;
+    tmp.begin(p.jtmp,Bus::JTMP,registry);
+    if(p.jfan>=0)earth.begin(p.jfan,Bus::JFAN,registry);
+    hx.begin(p.hxDat,p.hxClk);
+    zaf.begin(p.zafTx,p.zafRx);
+    Serial.printf("SUELO %s | 0.2.0-rc1 | MANUAL BENCH QUALIFICATION\n",id);
+    Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
+    Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
+    help();
+  }
+  void update(){
+    zaf.update();
+    // Avoid synchronous sensor/serial work between native command and paired heartbeat.
+    if(zaf.pairPending())return;
+    commands();
+    zaf.update(); if(zaf.pairPending())return;
+    if(!wireReady&&millis()-wireRetry>=2000){
+      wireRetry=millis();wireReady=Wire.begin(wirePins.sda,wirePins.scl,100000);
+      if(wireReady){Wire.setTimeOut(50);inlet.begin(Wire,0x44);outlet.begin(Wire,0x45);}
+    }
+    if(wireReady){inlet.update();zaf.update();if(zaf.pairPending())return;outlet.update();}
+    zaf.update();if(zaf.pairPending())return;
+    tmp.update();zaf.update();if(zaf.pairPending())return;
+    if(wirePins.jfan>=0)earth.update();
+    hx.update();fan.update();zaf.update();if(zaf.pairPending())return;
+    if(telemetry&&millis()-lastPrint>=SystemConfig::PRINT_INTERVAL_MS){lastPrint=millis();report();}
+  }
+private:
+  AWGPins wirePins{};bool wireReady=false,telemetry=true,fanArmed=false;
+  uint32_t wireRetry=0,lastPrint=0;
+  SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;
+  HX711Driver hx;FanDriver fan;ZAFRODriver zaf;
+  char line[100]={};size_t len=0;bool overflow=false;
+  void printReading(const char* name,const Reading& r){
+    Serial.printf("%s: ",name);if(r.fresh(6000))Serial.printf("%.3f",r.value);else Serial.print("UNAVAILABLE");
+    Serial.printf(" | OK=%lu FAIL=%lu\n",(unsigned long)r.health.ok,(unsigned long)r.health.fail);
+  }
+  void report(){
+    Serial.printf("\n--- AWG uptime=%lu ms ---\n",(unsigned long)millis());
+    printReading("SHT_INLET_C",inlet.temperature);printReading("SHT_INLET_RH",inlet.humidity);
+    printReading("SHT_OUTLET_C",outlet.temperature);printReading("SHT_OUTLET_RH",outlet.humidity);
+    for(int i=0;i<3;i++)printReading(roleName(Role(i)),tmp.readings[i]);
+    if(wirePins.jfan>=0){for(int i=3;i<6;i++)printReading(roleName(Role(i)),earth.readings[i]);}else Serial.println("JFAN: DISABLED");
+    if(inlet.temperature.fresh(6000)&&inlet.humidity.fresh(6000)&&inlet.humidity.value>0&&inlet.humidity.value<=100){
+      float t=inlet.temperature.value,g=logf(inlet.humidity.value/100.f)+17.62f*t/(243.12f+t);
+      Serial.printf("INLET_DEW_POINT_C: %.3f\n",243.12f*g/(17.62f-g));
+    }else Serial.println("INLET_DEW_POINT_C: UNAVAILABLE");
+    if(hx.health.valid&&millis()-hx.health.lastGood<=3000)Serial.printf("HX_RAW: %ld\n",hx.raw);else Serial.println("HX_RAW: UNAVAILABLE");
+    if(hx.calibrated())printReading("HX_GRAMS",hx.grams);else Serial.println("HX_GRAMS: UNCALIBRATED");
+    Serial.printf("HX_JOB: %s\n",hx.busy()?"BUSY":"IDLE");
+    if(!fan.available())Serial.println("PWM_FAN: DISABLED");
+    else if(fan.active())Serial.printf("PWM_FAN: GPIO duty=%u%% (not measured speed)\n",fan.duty());
+    else Serial.println("PWM_FAN: RELEASED (physical fan state unconfirmed)");
+    Serial.println("SD: DISABLED | TIPPING BUCKET: DISABLED");
+    zaf.printStatus();
+  }
+  void help(){Serial.println(
+    "Commands (newline): help, status, inventory, telemetry on/off\n"
+    "bind ROLE ROM, unbind ROLE, tare, cal GRAMS\n"
+    "zaf arm | disarm | status | stats | raw on | raw off\n"
+    "zaf power on | off | toggle\n"
+    "zaf comp inhibit | release\n"
+    "zaf fan low | med | high | cycle\n"
+    "zaf mode dry | basement | living | continuous | cycle\n"
+    "fan arm | fan 0..100 | fan release (AWG1 raw GPIO duty, held)\n"
+    "stop (request ZAFRO standby; PWM duty unchanged; NOT emergency stop)\n"
+    "Light and direct Auto Humidity commands intentionally omitted.");}
+  static int parseRole(const char* n){for(int i=0;i<6;i++)if(!strcmp(n,roleName(Role(i))))return i;return -1;}
+  static bool parseROM(const char* s,uint8_t* rom){if(strlen(s)!=23)return false;for(int i=0;i<8;i++){unsigned v;char c[3]={s[i*3],s[i*3+1],0};if(!isxdigit((unsigned char)c[0])||!isxdigit((unsigned char)c[1])||(i<7&&s[i*3+2]!='-')||sscanf(c,"%x",&v)!=1)return false;rom[i]=v;}return true;}
+  void accepted(bool ok){Serial.println(ok?"REQUEST ACCEPTED; verify status/ACK":"REJECTED: check arming, fresh status, power and pending command");}
+  void zafCommand(const char* c){
+    if(!strcmp(c,"arm")){Serial.println(zaf.arm()?"ZAF ARMED (manual commands)":"ZAF ARM REJECTED: need fresh known status and idle command queue");return;}
+    if(!strcmp(c,"disarm")){zaf.disarm();Serial.println("ZAF DISARMED; equipment NOT necessarily off; heartbeat continues");return;}
+    if(!strcmp(c,"status")||!strcmp(c,"stats")){zaf.printStatus();return;}
+    if(!strcmp(c,"raw on")){zaf.setRawLoggingEnabled(true);return;}
+    if(!strcmp(c,"raw off")){zaf.setRawLoggingEnabled(false);return;}
+    if(!strcmp(c,"power on"))accepted(zaf.setPower(true));
+    else if(!strcmp(c,"power off"))accepted(zaf.setPower(false));
+    else if(!strcmp(c,"power toggle"))accepted(zaf.togglePower());
+    else if(!strcmp(c,"comp inhibit"))accepted(zaf.inhibitCompressor());
+    else if(!strcmp(c,"comp release"))accepted(zaf.releaseCompressor());
+    else if(!strcmp(c,"fan low"))accepted(zaf.setFanSpeed(0));
+    else if(!strcmp(c,"fan med"))accepted(zaf.setFanSpeed(1));
+    else if(!strcmp(c,"fan high"))accepted(zaf.setFanSpeed(2));
+    else if(!strcmp(c,"fan cycle"))accepted(zaf.cycleFanSpeed());
+    else if(!strcmp(c,"mode dry"))accepted(zaf.setMode(2));
+    else if(!strcmp(c,"mode basement"))accepted(zaf.setMode(4));
+    else if(!strcmp(c,"mode living"))accepted(zaf.setMode(8));
+    else if(!strcmp(c,"mode continuous"))accepted(zaf.setMode(16));
+    else if(!strcmp(c,"mode cycle"))accepted(zaf.cycleMode());
+    else Serial.println("Unknown ZAF command; type help");
+  }
+  void command(){
+    if(!strcmp(line,"help"))help();
+    else if(!strcmp(line,"status"))report();
+    else if(!strcmp(line,"telemetry on"))telemetry=true;
+    else if(!strcmp(line,"telemetry off"))telemetry=false;
+    else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
+    else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}
+    else if(!strcmp(line,"fan arm")){fanArmed=fan.available();Serial.println(fanArmed?"PWM ARMED: verify polarity and airflow; raw duty only":"PWM unavailable");}
+    else if(!strcmp(line,"fan release")){
+      auto st=zaf.getStatus();
+      if(!st.valid||!st.powerKnown||st.powerOn)Serial.println("Release rejected: confirm ZAFRO standby first");
+      else{fan.release();fanArmed=false;Serial.println("PWM released; actual fan state unconfirmed");}
+    }
+    else if(!strncmp(line,"fan ",4)){
+      char* end;long pct=strtol(line+4,&end,10);
+      if(end==line+4||*end||pct<0||pct>100||!fanArmed)Serial.println("Rejected: fan arm first; raw duty 0..100");
+      else if(fan.manualDuty((unsigned)pct))Serial.printf("GPIO PWM duty=%ld%%; held until changed/released/reset\n",pct);
+      else Serial.println("PWM request failed");
+    }
+    else if(!strcmp(line,"inventory")){Serial.println("JTMP:");tmp.printInventory(Serial);if(wirePins.jfan>=0){Serial.println("JFAN:");earth.printInventory(Serial);}else Serial.println("JFAN: DISABLED");}
+    else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))Serial.println(hx.tare()?"Tare started":"Busy");
+    else if(!strncmp(line,"cal ",4)){char* end;float g=strtof(line+4,&end);Serial.println(end!=line+4&&*end==0&&hx.calibrate(g)?"Calibration started":"Rejected");}
+    else if(!strcmp(line,"sd test"))Serial.println("SD DISABLED: reader not installed");
+    else if(!strncmp(line,"bind ",5)){
+      char role[32],romText[32],extra;uint8_t rom[8];int i=-1;
+      if(sscanf(line+5,"%31s %31s %c",role,romText,&extra)==2&&(i=parseRole(role))>=0&&(i<3||wirePins.jfan>=0)&&parseROM(romText,rom)&&(i<3?tmp:earth).observed(rom)&&registry.assign(Role(i),i<3?Bus::JTMP:Bus::JFAN,rom))Serial.println("Saved; applies on next scan");else Serial.println("Rejected: verify role, ROM, bus, inventory and uniqueness");
+    }
+    else if(!strncmp(line,"unbind ",7)){int i=parseRole(line+7);Serial.println(i>=0&&registry.clear(Role(i))?"Factory aliases restored":"Rejected");}
+    else Serial.println("Unknown command; type help");
+  }
+  // Process at most one full line per loop so protocol servicing is not starved.
+  void commands(){unsigned budget=100;while(budget--&&Serial.available()){char c=Serial.read();if(c=='\r'||c=='\n'){if(len&&!overflow){line[len]=0;command();len=0;overflow=false;return;}if(overflow)Serial.println("Command too long; discarded");len=0;overflow=false;}else if(len<sizeof line-1&&!overflow)line[len++]=c;else overflow=true;}}
+};
+} // namespace suelo

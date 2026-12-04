@@ -1,0 +1,45 @@
+#include <cassert>
+#include <cstdio>
+#include <array>
+#include "drivers/ZAFRODriver.h"
+using namespace suelo;
+using Bytes=std::array<uint8_t,18>;
+void edge(int level,unsigned advance){mockTime+=advance;mockRx=level;mockISR(mockArg);}
+void inject(ZAFRODriver& d,Bytes b,bool good=true){
+  uint8_t sum=0x5a;for(unsigned i=0;i<17;i++)sum+=b[i];b[17]=good?sum:uint8_t(sum^1);
+  edge(LOW,13000);edge(HIGH,4446);edge(LOW,2223);
+  for(auto byte:b)for(int bit=7;bit>=0;--bit){edge(HIGH,247);edge(LOW,(byte&(1u<<bit))?741:247);}
+  edge(HIGH,247);edge(LOW,300);edge(HIGH,494);mockTime+=13000;d.update();
+}
+// Decode the actual emitted waveform, including frame checksum.
+std::array<uint8_t,3> lastTx(){
+  assert(txEdges.size()>=54);size_t off=txEdges.size()-54;
+  assert(txEdges[off].level==LOW&&txEdges[off+1].time-txEdges[off].time==4446);
+  assert(txEdges[off+2].time-txEdges[off+1].time==2223);
+  std::array<uint8_t,3> b{};
+  for(unsigned k=0;k<24;k++){size_t j=off+2+2*k;assert(txEdges[j+1].time-txEdges[j].time==247);auto high=txEdges[j+2].time-txEdges[j+1].time;assert(high==247||high==741);b[k/8]=(b[k/8]<<1)|(high==741);}
+  assert(b[0]==0x30&&b[2]==uint8_t(0x8a+b[1]));return b;
+}
+void pair(ZAFRODriver& d){assert(d.pairPending());uint64_t start=txEdges[txEdges.size()-54].time;assert(mockTime<start+39500);mockTime=start+39500;d.update();assert(txEdges[txEdges.size()-54].time==start+39500);assert(lastTx()[1]==0);assert(!d.pairPending());}
+int main(){
+  ZAFRODriver d;d.begin(32,35);
+  assert(!d.arm());assert(!d.setPower(true));
+  mockTime+=300000;d.update();assert(lastTx()[1]==0);
+  Bytes b{};b[0]=0x90;b[4]=0x24;b[5]=0x40;b[7]=0x10;b[8]=0x21;b[11]=50;b[12]=65;
+  inject(d,b,false);assert(!d.isOnline());
+  inject(d,b);assert(d.isOnline());assert(!d.getStatus().powerOn);assert(d.arm());
+  assert(d.setPower(true));d.update();assert(lastTx()[1]==0x69);pair(d);
+  b[5]=0x82;b[6]=4;b[10]=0x40;inject(d,b);assert(d.getStatus().relayReported);assert(!d.isBusy());
+  assert(d.inhibitCompressor());d.update();assert(lastTx()[1]==0x6c);pair(d);
+  b[6]=0;b[10]=0x80;inject(d,b);assert(d.getStatus().inhibited&&!d.getStatus().relayReported);assert(!d.isBusy());
+  assert(d.releaseCompressor());d.update();assert(lastTx()[1]==0x6d);pair(d);
+  b[6]=2;b[10]=0x40;inject(d,b);assert(d.getStatus().permission&&d.getStatus().lockout&&!d.getStatus().relayReported);assert(!d.isBusy());
+  assert(d.setFanSpeed(1));d.update();assert(lastTx()[1]==0x67);pair(d);b[4]=0x22;b[8]=0x22;inject(d,b);assert(d.getStatus().fanSpeed==1&&!d.isBusy());
+  assert(d.setMode(2));d.update();assert(lastTx()[1]==0x68);pair(d);b[7]=2;inject(d,b);assert(d.getStatus().mode==2&&!d.isBusy());
+  assert(d.requestStandby());d.update();assert(lastTx()[1]==0x69);pair(d);b[5]=0x40;inject(d,b);assert(!d.getStatus().powerOn&&!d.isBusy());
+  // No blind retry after a missing ACK. Advance < stale timeout.
+  assert(d.setPower(true));d.update();assert(lastTx()[1]==0x69);pair(d);size_t n=txEdges.size();mockTime+=3501000;d.update();assert(!d.isArmed());assert(txEdges.size()==n);assert(!d.isBusy());
+  // Stale detection and recovery; no automatic re-arm.
+  mockTime+=3000000;d.update();assert(!d.isOnline());inject(d,b);assert(d.isOnline()&&!d.isArmed());
+  std::puts("PASS: heartbeat, RX checksum, power, inhibit, release/lockout, fan, mode, standby, ACK timeout, stale/recovery");
+}
