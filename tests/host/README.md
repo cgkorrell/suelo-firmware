@@ -2,7 +2,7 @@
 Run from repository root with a C++17 compiler:
 
 ```sh
-g++ -std=c++17 -Wall -Wextra -Itests/host/stubs -Ilibraries/SueloCore/src tests/host/test_zafro.cpp -o /tmp/suelo-zafro-test
+g++ -std=c++17 -Wall -Wextra -Itests/host/stubs -Ilibraries/SueloCore/src tests/host/test_zafro.cpp libraries/SueloCore/src/drivers/ZAFRODriver.cpp -o /tmp/suelo-zafro-test
 /tmp/suelo-zafro-test
 ```
 

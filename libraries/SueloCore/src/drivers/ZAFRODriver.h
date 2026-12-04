@@ -14,8 +14,9 @@ class ZAFRODriver {
 struct Edge {uint32_t t; uint8_t level;};
 static constexpr unsigned Q=2048; volatile Edge ring[Q]; volatile unsigned wr=0,rd=0; volatile uint32_t drops=0;
 portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
-static void IRAM_ATTR edgeThunk(void* arg){static_cast<ZAFRODriver*>(arg)->edge();}
-void IRAM_ATTR edge(){uint32_t t=(uint32_t)esp_timer_get_time(); uint8_t l=digitalRead(ZAFRO_RX); portENTER_CRITICAL_ISR(&mux); unsigned n=(wr+1)%Q; if(n==rd)++drops;else {ring[wr].t=t;ring[wr].level=l;wr=n;} portEXIT_CRITICAL_ISR(&mux);}
+// Keep ISR definitions out of the header to avoid Xtensa IRAM COMDAT/literal relocation issues.
+static void edgeThunk(void* arg);
+void edge();
 bool pop(Edge &e){bool ok=false;portENTER_CRITICAL(&mux);if(rd!=wr){e.t=ring[rd].t;e.level=ring[rd].level;rd=(rd+1)%Q;ok=true;}portEXIT_CRITICAL(&mux);return ok;}
 Edge frame[350]; unsigned count=0; bool overflow=false; uint32_t good=0,bad=0,last=0; bool have=false,verbose=false,armed=false;
 uint8_t st[18]={};
