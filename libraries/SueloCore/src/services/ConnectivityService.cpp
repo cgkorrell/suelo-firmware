@@ -4,8 +4,10 @@
 #include <atomic>
 #include <cstring>
 #if __has_include("../config/PrivateConfig.h")
+#pragma message("SUELO: PrivateConfig.h FOUND")
 #include "../config/PrivateConfig.h"
 #else
+#pragma message("SUELO: PrivateConfig.h NOT FOUND")
 namespace PrivateConfig { constexpr char WIFI_SSID[]=""; constexpr char WIFI_PASSWORD[]=""; }
 #endif
 
