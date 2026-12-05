@@ -19,12 +19,18 @@ public:
   bool reconnect();
   bool sync();
   void printWifi();
+  bool stageSSID(const char* value);
+  bool stagePassword(const char* value);
+  bool saveCredentials();
+  bool clearCredentials();
   void printTime();
   static bool utc(char* out, size_t length);
 private:
   QueueHandle_t snapshots=nullptr;
   TaskHandle_t worker=nullptr;
   char deviceId[24]{};
+  char ns[16]{}, ssid[33]{}, password[65]{}, stagedSSID[33]{}, stagedPassword[65]{};
+  bool fromNvs=false, stagedSsidSet=false, stagedPasswordSet=false, pendingReboot=false;
   static void entry(void* arg);
   void run();
   Snapshot get();

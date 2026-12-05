@@ -1,4 +1,3 @@
-#pragma once
-// Template location for connectivity: libraries/SueloCore/src/config/PrivateConfig.example.h
-// Copy THAT template to PrivateConfig.h in the same config directory.
-namespace PrivateConfig {constexpr char WIFI_SSID[]="";constexpr char WIFI_PASSWORD[]="";constexpr char GOOGLE_SCRIPT_URL[]="";constexpr char GOOGLE_KEY[]="";constexpr char OTA_PASSWORD[]="";}
+// Deprecated root template; the sole supported private configuration file is
+// libraries/SueloCore/src/config/PrivateConfig.h (optional bootstrap).
+// Prefer per-device WiFi NVS provisioning after bench qualification.

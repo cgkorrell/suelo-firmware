@@ -32,7 +32,11 @@ jobs:
 
       - name: Compile firmware
         run: |
-          arduino-cli compile --fqbn esp32:esp32:esp32 --libraries libraries --output-dir build/${{ matrix.app }} apps/${{ matrix.app }}
+          set -o pipefail
+          mkdir -p build/${{ matrix.app }}
+          arduino-cli compile --fqbn esp32:esp32:esp32:FlashSize=4M,PartitionScheme=min_spiffs,DebugLevel=none --libraries libraries --output-dir build/${{ matrix.app }} apps/${{ matrix.app }} 2>&1 | tee build/${{ matrix.app }}/compile.log
+          python3 tools/firmware_size.py build/${{ matrix.app }} ${{ matrix.app }} | tee build/${{ matrix.app }}/size-report.md
+          cat build/${{ matrix.app }}/size-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save compiled firmware
         uses: actions/upload-artifact@v4

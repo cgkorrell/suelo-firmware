@@ -1,5 +1,7 @@
 #pragma once
 #include <Wire.h>
+#include <esp_ota_ops.h>
+#include <esp_heap_caps.h>
 #include <stdio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -23,10 +25,10 @@ public:
     wireRetry=millis()-2000;
     tmp.begin(p.jtmp,Bus::JTMP,registry);
     if(p.jfan>=0)earth.begin(p.jfan,Bus::JFAN,registry);
-    hx.begin(p.hxDat,p.hxClk);
+    hx.begin(p.hxDat,p.hxClk,id);
     zaf.begin(p.zafTx,p.zafRx);
     if(!network.begin(id))Serial.println("Connectivity initialization failed");
-    Serial.printf("SUELO %s | 0.3.0-rc1 | MANUAL BENCH QUALIFICATION\n",id);
+    Serial.printf("SUELO %s | 0.3.0-rc2 | MANUAL BENCH QUALIFICATION\n",id);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -45,7 +47,7 @@ public:
     zaf.update();if(zaf.pairPending())return;
     tmp.update();zaf.update();if(zaf.pairPending())return;
     if(wirePins.jfan>=0)earth.update();
-    hx.update();fan.update();zaf.update();if(zaf.pairPending())return;
+    hx.update(standbyIdle());fan.update();zaf.update();if(zaf.pairPending())return;
     if(telemetry&&millis()-lastPrint>=SystemConfig::PRINT_INTERVAL_MS){lastPrint=millis();report();}
   }
 private:
@@ -53,7 +55,12 @@ private:
   uint32_t wireRetry=0,lastPrint=0;
   SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;
   HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;
-  char line[100]={};size_t len=0;bool overflow=false;
+  char line[128]={};size_t len=0;bool overflow=false;
+  bool standbyIdle(){auto s=zaf.getStatus();return s.valid&&s.powerKnown&&!s.powerOn&&!s.relayReported&&!zaf.isBusy();}
+  void memoryStatus(){
+    const auto* running=esp_ota_get_running_partition();const auto* next=esp_ota_get_next_update_partition(nullptr);
+    Serial.printf("MEM flash=%lu sketch=%lu running_slot=%lu next_ota_slot=%lu heap=%lu min_heap=%lu largest_internal=%lu\n",(unsigned long)ESP.getFlashChipSize(),(unsigned long)ESP.getSketchSize(),(unsigned long)(running?running->size:0),(unsigned long)(next?next->size:0),(unsigned long)ESP.getFreeHeap(),(unsigned long)ESP.getMinFreeHeap(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+  }
   void printReading(const char* name,const Reading& r){
     Serial.printf("%s: ",name);if(r.fresh(6000))Serial.printf("%.3f",r.value);else Serial.print("UNAVAILABLE");
     Serial.printf(" | OK=%lu FAIL=%lu\n",(unsigned long)r.health.ok,(unsigned long)r.health.fail);
@@ -81,7 +88,9 @@ private:
   void help(){Serial.println(
     "Commands (newline): help, status, inventory, telemetry on/off\n"
     "bind ROLE ROM, unbind ROLE, tare, cal GRAMS\n"
-    "wifi status | reconnect; time status | sync; version\n"
+    "wifi status | reconnect | ssid VALUE | password VALUE | save | clear; time status | sync\n"
+    "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
+    "hx status | hx clear; tare/cal require confirmed standby; memory; version\n"
     "zaf arm | disarm | status | stats | raw on | raw off\n"
     "zaf power on | off | toggle\n"
     "zaf comp inhibit | release\n"
@@ -99,9 +108,9 @@ private:
     if(!strcmp(c,"status")||!strcmp(c,"stats")){zaf.printStatus();return;}
     if(!strcmp(c,"raw on")){zaf.setRawLoggingEnabled(true);return;}
     if(!strcmp(c,"raw off")){zaf.setRawLoggingEnabled(false);return;}
-    if(!strcmp(c,"power on"))accepted(zaf.setPower(true));
+    if(!strcmp(c,"power on"))accepted(!hx.busy()&&zaf.setPower(true));
     else if(!strcmp(c,"power off"))accepted(zaf.setPower(false));
-    else if(!strcmp(c,"power toggle"))accepted(zaf.togglePower());
+    else if(!strcmp(c,"power toggle"))accepted(!hx.busy()&&zaf.togglePower());
     else if(!strcmp(c,"comp inhibit"))accepted(zaf.inhibitCompressor());
     else if(!strcmp(c,"comp release"))accepted(zaf.releaseCompressor());
     else if(!strcmp(c,"fan low"))accepted(zaf.setFanSpeed(0));
@@ -120,11 +129,18 @@ private:
     else if(!strcmp(line,"status"))report();
     else if(!strcmp(line,"telemetry on"))telemetry=true;
     else if(!strcmp(line,"telemetry off"))telemetry=false;
+    else if(!strcmp(line,"memory"))memoryStatus();
+    else if(!strcmp(line,"hx status"))hx.printStatus();
+    else if(!strcmp(line,"hx clear"))Serial.println(standbyIdle()&&hx.clear()?"HX saved calibration cleared":"Rejected: need standby, idle HX, and NVS");
+    else if(!strncmp(line,"wifi ssid ",10))Serial.println(network.stageSSID(line+10)?"SSID staged":"SSID rejected");
+    else if(!strncmp(line,"wifi password ",14))Serial.println(network.stagePassword(line+14)?"Password staged":"Password rejected");
+    else if(!strcmp(line,"wifi save"))Serial.println(standbyIdle()&&!hx.busy()&&network.saveCredentials()?"WiFi saved; reset to apply":"Rejected: check standby, credentials, HX and NVS");
+    else if(!strcmp(line,"wifi clear"))Serial.println(standbyIdle()&&!hx.busy()&&network.clearCredentials()?"WiFi override cleared; reset to use build fallback":"Rejected: check standby, HX and NVS");
     else if(!strcmp(line,"wifi status"))network.printWifi();
     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime();
     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))Serial.println("SUELO 0.3.0-rc1 | connectivity stage 1");
+    else if(!strcmp(line,"version"))Serial.println("SUELO 0.3.0-rc2 | persistence and size diagnostics");
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}
     else if(!strcmp(line,"fan arm")){fanArmed=fan.available();Serial.println(fanArmed?"PWM ARMED: verify polarity and airflow; raw duty only":"PWM unavailable");}
@@ -140,8 +156,8 @@ private:
       else Serial.println("PWM request failed");
     }
     else if(!strcmp(line,"inventory")){Serial.println("JTMP:");tmp.printInventory(Serial);if(wirePins.jfan>=0){Serial.println("JFAN:");earth.printInventory(Serial);}else Serial.println("JFAN: DISABLED");}
-    else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))Serial.println(hx.tare()?"Tare started":"Busy");
-    else if(!strncmp(line,"cal ",4)){char* end;float g=strtof(line+4,&end);Serial.println(end!=line+4&&*end==0&&hx.calibrate(g)?"Calibration started":"Rejected");}
+    else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))Serial.println(standbyIdle()&&hx.tare()?"Tare started":"Rejected: confirmed standby and idle HX required");
+    else if(!strncmp(line,"cal ",4)){char* end;float g=strtof(line+4,&end);Serial.println(end!=line+4&&*end==0&&standbyIdle()&&hx.calibrate(g)?"Calibration started":"Rejected");}
     else if(!strcmp(line,"sd test"))Serial.println("SD DISABLED: reader not installed");
     else if(!strncmp(line,"bind ",5)){
       char role[32],romText[32],extra;uint8_t rom[8];int i=-1;
@@ -151,6 +167,6 @@ private:
     else Serial.println("Unknown command; type help");
   }
   // Process at most one full line per loop so protocol servicing is not starved.
-  void commands(){unsigned budget=100;while(budget--&&Serial.available()){char c=Serial.read();if(c=='\r'||c=='\n'){if(len&&!overflow){line[len]=0;command();len=0;overflow=false;return;}if(overflow)Serial.println("Command too long; discarded");len=0;overflow=false;}else if(len<sizeof line-1&&!overflow)line[len++]=c;else overflow=true;}}
+  void commands(){unsigned budget=100;while(budget--&&Serial.available()){char c=Serial.read();if(c=='\r'||c=='\n'){if(len&&!overflow){line[len]=0;command();memset(line,0,sizeof line);len=0;overflow=false;return;}if(overflow)Serial.println("Command too long; discarded");len=0;overflow=false;}else if(len<sizeof line-1&&!overflow)line[len++]=c;else overflow=true;}}
 };
 } // namespace suelo
