@@ -6,3 +6,5 @@ build/
 /libraries/*
 !/libraries/SueloCore/
 !/libraries/SueloCore/**
+# Keep credentials ignored even inside the retained shared library
+**/PrivateConfig.h

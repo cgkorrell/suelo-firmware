@@ -1,8 +1,11 @@
-# SUELO Firmware — Foundation 0.2.0-rc1
-Manual AWG bench qualification candidate. Integrates the supplied ZAFRO reference controller with the existing modular repository. No automatic refrigeration algorithm, no network services. Keep mains, compressor and actuator power isolated during initial regression; the reference sketch is explicitly labeled disconnected-compressor bench only. A software command or disarm is not a physical safety disconnect. Preserve OEM protection circuitry. Qualify airflow and shutdown before supervised refrigeration.
+# SUELO Firmware — Foundation 0.3.0-rc1
+Manual AWG bench qualification candidate. Integrates the supplied ZAFRO reference controller with the existing modular repository. No automatic refrigeration algorithm. Optional Wi-Fi and UTC/NTP stage 1; Sheets and OTA not yet enabled. Keep mains, compressor and actuator power isolated during initial regression; the reference sketch is explicitly labeled disconnected-compressor bench only. A software command or disarm is not a physical safety disconnect. Preserve OEM protection circuitry. Qualify airflow and shutdown before supervised refrigeration.
 
 ## Install and build
 Merge the supplied update into the existing repository (do not replace `.git`). Arduino IDE sketchbook location remains the repository root, ESP32 core 3.3.0, OneWire 2.3.8, HX711 Arduino Library 0.7.5. Open `apps/AWG1/AWG1.ino` or `apps/AWG2/AWG2.ino`. Select ESP32 Dev Module / correct COM port. Verify first. Serial Monitor **921600 baud**, newline. PowerMonitor still uses 115200 and remains a disabled scaffold. GitHub Actions compiles all three apps; an actual target build and hardware regression are required before live use.
+
+## Connectivity
+See [Connectivity stage 1](docs/CONNECTIVITY_STAGE1.md) for private configuration and bench regression.
 
 ## Scope
 AWG1 and AWG2: JTMP, SHT31, HX711 and ZAFRO interface enabled. AWG1 only: GPIO16 PWM control (raw duty, explicit arm). JFAN, SD and tipping bucket disabled. No light command or direct Auto Humidity selection (UI removed). Factory Auto mode can still be reported or encountered while cycling modes. No direct compressor relay. See [Manual operation](docs/AWG_MANUAL_OPERATION.md), [protocol](docs/ZAFRO_PROTOCOL.md) and [pin maps](docs/PinMaps.md).

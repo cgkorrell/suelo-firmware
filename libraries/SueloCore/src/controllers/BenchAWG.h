@@ -10,6 +10,7 @@
 #include "../drivers/FanDriver.h"
 #include "../drivers/ZAFRODriver.h"
 #include "../config/SystemConfig.h"
+#include "../services/ConnectivityService.h"
 namespace suelo {
 struct AWGPins {int sda,scl,jtmp,jfan,hxDat,hxClk,fan,tip,sdCs,sdClk,sdMosi,sdMiso,zafTx,zafRx;};
 // Manual bench coordinator; no automatic thermal/humidity control.
@@ -24,7 +25,8 @@ public:
     if(p.jfan>=0)earth.begin(p.jfan,Bus::JFAN,registry);
     hx.begin(p.hxDat,p.hxClk);
     zaf.begin(p.zafTx,p.zafRx);
-    Serial.printf("SUELO %s | 0.2.0-rc1 | MANUAL BENCH QUALIFICATION\n",id);
+    if(!network.begin(id))Serial.println("Connectivity initialization failed");
+    Serial.printf("SUELO %s | 0.3.0-rc1 | MANUAL BENCH QUALIFICATION\n",id);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -50,7 +52,7 @@ private:
   AWGPins wirePins{};bool wireReady=false,telemetry=true,fanArmed=false;
   uint32_t wireRetry=0,lastPrint=0;
   SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;
-  HX711Driver hx;FanDriver fan;ZAFRODriver zaf;
+  HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;
   char line[100]={};size_t len=0;bool overflow=false;
   void printReading(const char* name,const Reading& r){
     Serial.printf("%s: ",name);if(r.fresh(6000))Serial.printf("%.3f",r.value);else Serial.print("UNAVAILABLE");
@@ -74,10 +76,12 @@ private:
     else Serial.println("PWM_FAN: RELEASED (physical fan state unconfirmed)");
     Serial.println("SD: DISABLED | TIPPING BUCKET: DISABLED");
     zaf.printStatus();
+    network.printWifi();network.printTime();
   }
   void help(){Serial.println(
     "Commands (newline): help, status, inventory, telemetry on/off\n"
     "bind ROLE ROM, unbind ROLE, tare, cal GRAMS\n"
+    "wifi status | reconnect; time status | sync; version\n"
     "zaf arm | disarm | status | stats | raw on | raw off\n"
     "zaf power on | off | toggle\n"
     "zaf comp inhibit | release\n"
@@ -116,6 +120,11 @@ private:
     else if(!strcmp(line,"status"))report();
     else if(!strcmp(line,"telemetry on"))telemetry=true;
     else if(!strcmp(line,"telemetry off"))telemetry=false;
+    else if(!strcmp(line,"wifi status"))network.printWifi();
+    else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
+    else if(!strcmp(line,"time status"))network.printTime();
+    else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
+    else if(!strcmp(line,"version"))Serial.println("SUELO 0.3.0-rc1 | connectivity stage 1");
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}
     else if(!strcmp(line,"fan arm")){fanArmed=fan.available();Serial.println(fanArmed?"PWM ARMED: verify polarity and airflow; raw duty only":"PWM unavailable");}
