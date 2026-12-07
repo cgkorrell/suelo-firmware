@@ -15,3 +15,6 @@ Existing factory aliases and per-device NVS overrides preserved. Names are physi
 
 ## Development
 Driver uses the tested blocking pulse encoder and ISR edge ring. Paired heartbeat has priority over sensor work; other synchronous operations can still introduce timing jitter. Host tests are not target compilation or hardware validation. See `tests/host/README.md` if present. Do not commit private configuration, credentials or external libraries. CI uses 4 MB / Minimal SPIFFS with OTA and reports binary sizes. See docs/CONNECTIVITY_STAGE2.md.
+
+## rc3 cloud telemetry
+See [cloud deployment and test protocol](docs/CLOUD_RC3.md). AWG1/AWG2 serial monitor now uses 115200 baud. Cloud uploads are opt-in per boot, configured through NVS; PowerMonitor is unchanged.

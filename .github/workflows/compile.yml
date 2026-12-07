@@ -30,6 +30,9 @@ jobs:
           arduino-cli lib install "OneWire@2.3.8"
           arduino-cli lib install "HX711 Arduino Library@0.7.5"
 
+      - name: Test cloud receiver
+        run: node tests/cloud/test_receiver.js
+
       - name: Compile firmware
         run: |
           set -o pipefail

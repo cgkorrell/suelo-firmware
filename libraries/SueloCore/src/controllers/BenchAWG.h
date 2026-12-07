@@ -13,6 +13,7 @@
 #include "../drivers/ZAFRODriver.h"
 #include "../config/SystemConfig.h"
 #include "../services/ConnectivityService.h"
+#include "../services/GoogleSheetsService.h"
 namespace suelo {
 struct AWGPins {int sda,scl,jtmp,jfan,hxDat,hxClk,fan,tip,sdCs,sdClk,sdMosi,sdMiso,zafTx,zafRx;};
 // Manual bench coordinator; no automatic thermal/humidity control.
@@ -28,12 +29,14 @@ public:
     hx.begin(p.hxDat,p.hxClk,id);
     zaf.begin(p.zafTx,p.zafRx);
     if(!network.begin(id))Serial.println("Connectivity initialization failed");
-    Serial.printf("SUELO %s | 0.3.0-rc2 | MANUAL BENCH QUALIFICATION\n",id);
+    if(!sheets.begin(id,network))Serial.println("Sheets initialization failed");
+    Serial.printf("SUELO %s | 0.3.0-rc3 | MANUAL BENCH QUALIFICATION\n",id);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
   }
   void update(){
+    uint32_t now=micros();if(lastLoop){uint32_t elapsed=now-lastLoop;if(elapsed>maxLoop)maxLoop=elapsed;}lastLoop=now;
     zaf.update();
     // Avoid synchronous sensor/serial work between native command and paired heartbeat.
     if(zaf.pairPending())return;
@@ -48,15 +51,30 @@ public:
     tmp.update();zaf.update();if(zaf.pairPending())return;
     if(wirePins.jfan>=0)earth.update();
     hx.update(standbyIdle());fan.update();zaf.update();if(zaf.pairPending())return;
+    if(sheets.enabled()&&millis()-lastCloud>=60000){lastCloud=millis();cloudSample(false);}
     if(telemetry&&millis()-lastPrint>=SystemConfig::PRINT_INTERVAL_MS){lastPrint=millis();report();}
   }
 private:
   AWGPins wirePins{};bool wireReady=false,telemetry=true,fanArmed=false;
   uint32_t wireRetry=0,lastPrint=0;
   SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;
-  HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;
-  char line[128]={};size_t len=0;bool overflow=false;
+  HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;GoogleSheetsService sheets;
+  uint32_t lastCloud=0,lastLoop=0,maxLoop=0,commandCount=0,overflowCount=0;
+  char line[320]={};size_t len=0;bool overflow=false;
   bool standbyIdle(){auto s=zaf.getStatus();return s.valid&&s.powerKnown&&!s.powerOn&&!s.relayReported&&!zaf.isBusy();}
+  bool cloudSample(bool test){
+    CloudSample s{};s.uptime=millis();for(auto& v:s.values)v=NAN;
+    auto put=[&](int i,const Reading& r){if(r.fresh(6000))s.values[i]=r.value;};
+    put(0,inlet.temperature);put(1,inlet.humidity);put(2,outlet.temperature);put(3,outlet.humidity);
+    if(isfinite(s.values[0])&&s.values[1]>0&&s.values[1]<=100){float t=s.values[0],g=logf(s.values[1]/100.f)+17.62f*t/(243.12f+t);s.values[4]=243.12f*g/(17.62f-g);}
+    for(int i=0;i<3;++i)put(5+i,tmp.readings[i]);
+    if(wirePins.jfan>=0)for(int i=3;i<6;++i)put(5+i,earth.readings[i]);
+    if(hx.health.valid&&millis()-hx.health.lastGood<=3000)s.values[11]=hx.raw;
+    if(hx.calibrated())put(12,hx.grams);
+    auto z=zaf.getStatus();if(z.valid){if(z.powerKnown)s.values[13]=z.powerOn;s.values[14]=z.relayReported;s.values[15]=z.inhibited;s.values[16]=z.lockout;s.values[17]=z.permission;if(z.fanSpeed>=0)s.values[18]=z.fanSpeed;s.values[19]=z.ageMs;}
+    if(fan.available()&&fan.active())s.values[20]=fan.duty();s.values[21]=ESP.getFreeHeap();s.values[22]=ESP.getMinFreeHeap();
+    return sheets.enqueue(s,test);
+  }
   void memoryStatus(){
     const auto* running=esp_ota_get_running_partition();const auto* next=esp_ota_get_next_update_partition(nullptr);
     Serial.printf("MEM flash=%lu sketch=%lu running_slot=%lu next_ota_slot=%lu heap=%lu min_heap=%lu largest_internal=%lu\n",(unsigned long)ESP.getFlashChipSize(),(unsigned long)ESP.getSketchSize(),(unsigned long)(running?running->size:0),(unsigned long)(next?next->size:0),(unsigned long)ESP.getFreeHeap(),(unsigned long)ESP.getMinFreeHeap(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
@@ -83,13 +101,14 @@ private:
     else Serial.println("PWM_FAN: RELEASED (physical fan state unconfirmed)");
     Serial.println("SD: DISABLED | TIPPING BUCKET: DISABLED");
     zaf.printStatus();
-    network.printWifi();network.printTime();
+    network.printWifi();network.printTime();sheets.printStatus();
   }
   void help(){Serial.println(
     "Commands (newline): help, status, inventory, telemetry on/off\n"
     "bind ROLE ROM, unbind ROLE, tare, cal GRAMS\n"
     "wifi status | reconnect | ssid VALUE | password VALUE | save | clear; time status | sync\n"
     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
+    "sheets status | url VALUE | key VALUE | save | on | off | test\n"
     "hx status | hx clear; tare/cal require confirmed standby; memory; version\n"
     "zaf arm | disarm | status | stats | raw on | raw off\n"
     "zaf power on | off | toggle\n"
@@ -125,11 +144,20 @@ private:
     else Serial.println("Unknown ZAF command; type help");
   }
   void command(){
+    Serial.printf("CMD seq=%lu uptime_ms=%lu\n",(unsigned long)++commandCount,(unsigned long)millis());
     if(!strcmp(line,"help"))help();
     else if(!strcmp(line,"status"))report();
-    else if(!strcmp(line,"telemetry on"))telemetry=true;
-    else if(!strcmp(line,"telemetry off"))telemetry=false;
+    else if(!strcmp(line,"telemetry on")){telemetry=true;Serial.println("Telemetry ON");}
+    else if(!strcmp(line,"telemetry off")){telemetry=false;Serial.println("Telemetry OFF");}
     else if(!strcmp(line,"memory"))memoryStatus();
+    else if(!strcmp(line,"serial stats"))Serial.printf("SERIAL commands=%lu overflow=%lu max_loop_us=%lu\n",(unsigned long)commandCount,(unsigned long)overflowCount,(unsigned long)maxLoop);
+    else if(!strcmp(line,"sheets status"))sheets.printStatus();
+    else if(!strncmp(line,"sheets url ",11))Serial.println(sheets.stageUrl(line+11)?"Sheets URL staged":"Sheets URL rejected");
+    else if(!strncmp(line,"sheets key ",11))Serial.println(sheets.stageKey(line+11)?"Sheets key staged":"Sheets key rejected");
+    else if(!strcmp(line,"sheets save"))Serial.println(standbyIdle()&&!hx.busy()&&!sheets.enabled()&&sheets.save()?"Sheets saved; reset to apply":"Rejected: standby, Sheets off, valid configuration required");
+    else if(!strcmp(line,"sheets on")){if(sheets.enable()){lastCloud=millis()-60000;Serial.println("Sheets ON");}else Serial.println("Sheets not configured or reset required");}
+    else if(!strcmp(line,"sheets off")){sheets.disable();Serial.println("Sheets OFF; queued rows retained in RAM; in-flight request may finish");}
+    else if(!strcmp(line,"sheets test"))Serial.println(cloudSample(true)?"Sheets test queued":"Sheets test rejected: check config, time, queue");
     else if(!strcmp(line,"hx status"))hx.printStatus();
     else if(!strcmp(line,"hx clear"))Serial.println(standbyIdle()&&hx.clear()?"HX saved calibration cleared":"Rejected: need standby, idle HX, and NVS");
     else if(!strncmp(line,"wifi ssid ",10))Serial.println(network.stageSSID(line+10)?"SSID staged":"SSID rejected");
@@ -140,7 +168,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime();
     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))Serial.println("SUELO 0.3.0-rc2 | persistence and size diagnostics");
+    else if(!strcmp(line,"version"))Serial.println("SUELO 0.3.0-rc3 | cloud telemetry");
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}
     else if(!strcmp(line,"fan arm")){fanArmed=fan.available();Serial.println(fanArmed?"PWM ARMED: verify polarity and airflow; raw duty only":"PWM unavailable");}
@@ -167,6 +195,6 @@ private:
     else Serial.println("Unknown command; type help");
   }
   // Process at most one full line per loop so protocol servicing is not starved.
-  void commands(){unsigned budget=100;while(budget--&&Serial.available()){char c=Serial.read();if(c=='\r'||c=='\n'){if(len&&!overflow){line[len]=0;command();memset(line,0,sizeof line);len=0;overflow=false;return;}if(overflow)Serial.println("Command too long; discarded");len=0;overflow=false;}else if(len<sizeof line-1&&!overflow)line[len++]=c;else overflow=true;}}
+  void commands(){unsigned budget=100;while(budget--&&Serial.available()){char c=Serial.read();if(c=='\r'||c=='\n'){if(len&&!overflow){line[len]=0;command();memset(line,0,sizeof line);len=0;overflow=false;return;}if(overflow){++overflowCount;Serial.println("Command too long; discarded");}len=0;overflow=false;}else if(len<sizeof line-1&&!overflow)line[len++]=c;else overflow=true;}}
 };
 } // namespace suelo

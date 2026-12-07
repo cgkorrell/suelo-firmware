@@ -2,5 +2,5 @@
 #include <controllers/BenchAWG.h>
 #include "PinConfig.h"
 suelo::BenchAWG app;
-void setup(){Serial.begin(921600);if(!Pins::VERIFIED){Serial.println("PIN MAP UNVERIFIED; hardware disabled");return;}app.begin({Pins::SDA,Pins::SCL,Pins::JTMP,Pins::JFAN,Pins::HX_DAT,Pins::HX_CLK,Pins::FAN,Pins::TIP,Pins::SD_CS,Pins::SD_CLK,Pins::SD_MOSI,Pins::SD_MISO,Pins::ZAF_TX,Pins::ZAF_RX},"AWG1");}
+void setup(){Serial.setTxBufferSize(2048);Serial.begin(115200);if(!Pins::VERIFIED){Serial.println("PIN MAP UNVERIFIED; hardware disabled");return;}app.begin({Pins::SDA,Pins::SCL,Pins::JTMP,Pins::JFAN,Pins::HX_DAT,Pins::HX_CLK,Pins::FAN,Pins::TIP,Pins::SD_CS,Pins::SD_CLK,Pins::SD_MOSI,Pins::SD_MISO,Pins::ZAF_TX,Pins::ZAF_RX},"AWG1");}
 void loop(){if(Pins::VERIFIED)app.update();delay(1);}

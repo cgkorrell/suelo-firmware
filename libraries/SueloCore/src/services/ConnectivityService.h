@@ -24,6 +24,8 @@ public:
   bool saveCredentials();
   bool clearCredentials();
   void printTime();
+  bool connected(){return get().connected;}
+  bool clockSynced(){auto s=get();return s.ntpSeen&&s.clockValid;}
   static bool utc(char* out, size_t length);
 private:
   QueueHandle_t snapshots=nullptr;
