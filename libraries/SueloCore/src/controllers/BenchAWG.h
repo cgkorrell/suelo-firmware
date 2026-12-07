@@ -14,6 +14,9 @@
 #include "../config/SystemConfig.h"
 #include "../services/ConnectivityService.h"
 #include "../services/GoogleSheetsService.h"
+#include "../services/HttpsTransport.h"
+#include "../services/OtaPollService.h"
+#include "../config/OTAConfig.h"
 namespace suelo {
 struct AWGPins {int sda,scl,jtmp,jfan,hxDat,hxClk,fan,tip,sdCs,sdClk,sdMosi,sdMiso,zafTx,zafRx;};
 // Manual bench coordinator; no automatic thermal/humidity control.
@@ -29,8 +32,10 @@ public:
     hx.begin(p.hxDat,p.hxClk,id);
     zaf.begin(p.zafTx,p.zafRx);
     if(!network.begin(id))Serial.println("Connectivity initialization failed");
+    if(!HttpsTransport::begin())Serial.println("Shared HTTPS lease initialization failed");
     if(!sheets.begin(id,network))Serial.println("Sheets initialization failed");
-    Serial.printf("SUELO %s | 0.3.0-rc3 | MANUAL BENCH QUALIFICATION\n",id);
+    if(!ota.begin(id,network))Serial.println("OTA polling initialization failed");
+    Serial.printf("SUELO %s | %s | MANUAL BENCH QUALIFICATION\n",id,OTAConfig::VERSION);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -58,7 +63,7 @@ private:
   AWGPins wirePins{};bool wireReady=false,telemetry=true,fanArmed=false;
   uint32_t wireRetry=0,lastPrint=0;
   SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;
-  HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;GoogleSheetsService sheets;
+  HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;GoogleSheetsService sheets;OtaPollService ota;
   uint32_t lastCloud=0,lastLoop=0,maxLoop=0,commandCount=0,overflowCount=0;
   char line[320]={};size_t len=0;bool overflow=false;
   bool standbyIdle(){auto s=zaf.getStatus();return s.valid&&s.powerKnown&&!s.powerOn&&!s.relayReported&&!zaf.isBusy();}
@@ -101,7 +106,7 @@ private:
     else Serial.println("PWM_FAN: RELEASED (physical fan state unconfirmed)");
     Serial.println("SD: DISABLED | TIPPING BUCKET: DISABLED");
     zaf.printStatus();
-    network.printWifi();network.printTime();sheets.printStatus();
+    network.printWifi();network.printTime();sheets.printStatus();ota.printStatus();
   }
   void help(){Serial.println(
     "Commands (newline): help, status, inventory, telemetry on/off\n"
@@ -109,6 +114,7 @@ private:
     "wifi status | reconnect | ssid VALUE | password VALUE | save | clear; time status | sync\n"
     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
     "sheets status | url VALUE | key VALUE | save | on | off | test\n"
+    "ota status | check | on | off (detection only)\n"
     "hx status | hx clear; tare/cal require confirmed standby; memory; version\n"
     "zaf arm | disarm | status | stats | raw on | raw off\n"
     "zaf power on | off | toggle\n"
@@ -151,6 +157,10 @@ private:
     else if(!strcmp(line,"telemetry off")){telemetry=false;Serial.println("Telemetry OFF");}
     else if(!strcmp(line,"memory"))memoryStatus();
     else if(!strcmp(line,"serial stats"))Serial.printf("SERIAL commands=%lu overflow=%lu max_loop_us=%lu\n",(unsigned long)commandCount,(unsigned long)overflowCount,(unsigned long)maxLoop);
+    else if(!strcmp(line,"ota status"))ota.printStatus();
+    else if(!strcmp(line,"ota check"))Serial.println(ota.check()?"OTA check requested":"OTA unavailable");
+    else if(!strcmp(line,"ota on")){ota.enable(true);Serial.println("OTA polling ON; installation disabled");}
+    else if(!strcmp(line,"ota off")){ota.enable(false);Serial.println("OTA polling OFF; in-flight check may finish");}
     else if(!strcmp(line,"sheets status"))sheets.printStatus();
     else if(!strncmp(line,"sheets url ",11))Serial.println(sheets.stageUrl(line+11)?"Sheets URL staged":"Sheets URL rejected");
     else if(!strncmp(line,"sheets key ",11))Serial.println(sheets.stageKey(line+11)?"Sheets key staged":"Sheets key rejected");
@@ -168,7 +178,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime();
     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))Serial.println("SUELO 0.3.0-rc3 | cloud telemetry");
+    else if(!strcmp(line,"version"))Serial.printf("SUELO %s | build=%lu | manifest detection only\n",OTAConfig::VERSION,(unsigned long)OTAConfig::BUILD);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}
     else if(!strcmp(line,"fan arm")){fanArmed=fan.available();Serial.println(fanArmed?"PWM ARMED: verify polarity and airflow; raw duty only":"PWM unavailable");}

@@ -1,0 +1,23 @@
+#pragma once
+#include <Arduino.h>
+#include <atomic>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/queue.h>
+#include "ConnectivityService.h"
+#include "OtaManifest.h"
+namespace suelo {
+class OtaPollService {
+public:
+  bool begin(const char* device,ConnectivityService& net);
+  void enable(bool on){automatic.store(on);force.store(on);}
+  bool check(){if(!worker)return false;force.store(true);return true;}
+  void printStatus();
+private:
+  struct Snapshot {OtaManifest manifest;uint32_t attempts=0,failures=0,lastCheck=0;int http=0;bool valid=false,busy=false;};
+  char id[16]{},url[192]{};uint32_t slot=0;
+  ConnectivityService* network=nullptr;QueueHandle_t snapshots=nullptr;TaskHandle_t worker=nullptr;
+  std::atomic<bool> automatic{true},force{false};
+  static void entry(void*);void run();
+};
+}

@@ -1,0 +1,35 @@
+#include "OtaPollService.h"
+#include "HttpsTransport.h"
+#include "GithubRoots.h"
+#include "../config/OTAConfig.h"
+#include <esp_ota_ops.h>
+#include <cstring>
+namespace suelo {
+bool OtaPollService::begin(const char* device,ConnectivityService& net){
+  if(!device||(strcmp(device,"AWG1")&&strcmp(device,"AWG2")))return false;
+  strcpy(id,device);network=&net;const auto* p=esp_ota_get_next_update_partition(nullptr);slot=p?p->size:0;if(!slot)return false;
+  snprintf(url,sizeof url,"%s%s/manifest.txt",OTAConfig::BASE_URL,id);
+  snapshots=xQueueCreate(1,sizeof(Snapshot));if(!snapshots)return false;Snapshot s{};xQueueOverwrite(snapshots,&s);
+  if(xTaskCreatePinnedToCore(entry,"suelo-ota-poll",8192,this,1,&worker,0)!=pdPASS){vQueueDelete(snapshots);snapshots=nullptr;worker=nullptr;return false;}return true;
+}
+void OtaPollService::entry(void* p){static_cast<OtaPollService*>(p)->run();}
+void OtaPollService::run(){
+  Snapshot s{};uint32_t next=millis();
+  for(;;){vTaskDelay(pdMS_TO_TICKS(250));if(!network->connected()||!network->clockSynced())continue;
+    if(!force.load()&&(!automatic.load()||int32_t(millis()-next)<0))continue;
+    if(!HttpsTransport::tryAcquire())continue;
+    force.exchange(false);s.busy=true;s.valid=false;s.manifest=OtaManifest{};xQueueOverwrite(snapshots,&s);
+    String body,location;int code=HttpsTransport::request(url,nullptr,body,location,GITHUB_ROOTS,1024);
+    HttpsTransport::release();s.http=code;++s.attempts;s.lastCheck=millis();s.busy=false;
+    s.valid=code==200&&parseOtaManifest(body.c_str(),body.length(),id,slot,s.manifest);
+    if(!s.valid)++s.failures;
+    xQueueOverwrite(snapshots,&s);next=millis()+OTAConfig::POLL_MS;
+  }
+}
+void OtaPollService::printStatus(){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);
+  const char* state=!worker?"UNAVAILABLE":s.busy?"CHECKING":!s.attempts?"NOT_CHECKED":!s.valid?"CHECK_FAILED":s.manifest.build>OTAConfig::BUILD?"UPDATE_AVAILABLE":s.manifest.build==OTAConfig::BUILD?"CURRENT":"OLDER";
+  Serial.printf("OTA state=%s polling=%d install=DISABLED current=%s build=%lu attempts=%lu failures=%lu http=%d slot=%lu check_age_ms=%lu\n",state,automatic.load(),OTAConfig::VERSION,(unsigned long)OTAConfig::BUILD,(unsigned long)s.attempts,(unsigned long)s.failures,s.http,(unsigned long)slot,(unsigned long)(s.attempts?millis()-s.lastCheck:0));
+  Serial.printf("OTA manifest=%s\n",url);
+  if(s.valid)Serial.printf("OTA candidate=%s build=%lu file=%s size=%lu sha256=%s\n",s.manifest.version,(unsigned long)s.manifest.build,s.manifest.file,(unsigned long)s.manifest.size,s.manifest.sha256);
+}
+}

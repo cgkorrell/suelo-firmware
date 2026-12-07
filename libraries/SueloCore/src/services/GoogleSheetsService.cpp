@@ -30,7 +30,7 @@ void GoogleSheetsService::run(){
   for(;;){vTaskDelay(pdMS_TO_TICKS(250));if((!automatic.load()&&!force.load())||!network->connected()||!network->clockSynced()||int32_t(millis()-next)<0)continue;
     if(!n){unsigned depth=uxQueueMessagesWaiting(queue);if(!depth)continue;if(!force.load()&&depth<BATCH&&accepted.load()!=0)continue;
       while(n<BATCH&&xQueueReceive(queue,&batch[n],0)==pdPASS)++n;pending.store(n);}
-    if(!n)continue;inFlight.store(true);++attempts;heapBefore.store(ESP.getFreeHeap());bool ok=send(batch,n);heapAfter.store(ESP.getFreeHeap());minHeap.store(ESP.getMinFreeHeap());inFlight.store(false);
+    if(!n||!HttpsTransport::tryAcquire())continue;inFlight.store(true);++attempts;heapBefore.store(ESP.getFreeHeap());bool ok=send(batch,n);HttpsTransport::release();heapAfter.store(ESP.getFreeHeap());minHeap.store(ESP.getMinFreeHeap());inFlight.store(false);
     if(ok){accepted.fetch_add(n);n=0;pending.store(0);if(uxQueueMessagesWaiting(queue)==0)force.store(false);next=millis()+1000;}
     else{++failures;next=millis()+30000;}
   }
