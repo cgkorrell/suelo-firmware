@@ -90,14 +90,14 @@ private:
   void failOta(const char* why){installer.permit(false);maintenance=false;failedMaintenance=true;ota.enable(true);if(wasSheets)sheets.enable();Serial.printf("OTA_EVENT OTA_FAILED %s; compressor not released\n",why);}
   void startOta(){
     auto st=zaf.getStatus();if(!installerReady||maintenance||failedMaintenance||hx.busy()||installer.state()!=OtaInstaller::IDLE||!st.valid||!st.powerKnown||zaf.isBusy()||!ota.newer(updateCandidate)){Serial.println("OTA rejected: need fresh newer manifest, idle ZAF/HX, known power and no fault latch");return;}
-    wasOn=st.powerOn;wasSheets=sheets.enabled();maintenance=true;requested=false;inhibitRequested=false;maintenanceStart=millis();ota.enable(false);sheets.disable();
+    installer.permit(false);wasOn=st.powerOn;wasSheets=sheets.enabled();maintenance=true;requested=false;inhibitRequested=false;maintenanceStart=millis();ota.enable(false);sheets.disable();
     journal={0x4f544101,updateCandidate.build,uint8_t(fan.active()),uint8_t(fan.duty()),uint8_t(wasSheets),0};
     Serial.println("OTA_EVENT OTA_MAINTENANCE_BEGIN; fan settings unchanged");
   }
   void serviceOta(){
     if(!maintenance)return;
-    auto st=zaf.getStatus();bool safe=safeOta()&&st.powerOn==wasOn;installer.permit(safe);
     if(!requested){
+      auto st=zaf.getStatus();
       if(millis()-maintenanceStart>15000){failOta("maintenance timeout");return;}
       if(!st.valid||!st.powerKnown||st.powerOn!=wasOn)return;
       if(wasOn&&!st.inhibited&&!zaf.isBusy()){
@@ -105,14 +105,16 @@ private:
         // One acknowledged goal only, no blind retry after fault.
         if(!inhibitRequested){inhibitRequested=zaf.inhibitCompressor();if(!inhibitRequested){failOta("inhibit rejected");return;}}
       }
-      if(!safe)return;
+      if(!safeOta()||zaf.getStatus().powerOn!=wasOn)return;
       if(!saveOta(1)){failOta("journal unavailable");return;}
-      if(!installer.start(updateCandidate)){failOta("installer start rejected");return;}
+      // Recheck after NVS write, before granting the transaction latch.
+      if(!safeOta()||zaf.getStatus().powerOn!=wasOn){saveOta(3);failOta("initial compressor-off confirmation lost");return;}
+      installer.permit(true);
+      if(!installer.start(updateCandidate)){saveOta(3);failOta("installer start rejected");return;}
       requested=true;Serial.println("OTA_EVENT OTA_COMPRESSOR_OFF; OTA_DOWNLOAD_BEGIN");return;
     }
     if(installer.state()==OtaInstaller::FAILED){saveOta(3);failOta("download or verification failed");return;}
     if(installer.state()==OtaInstaller::VERIFIED){
-      if(!safe){saveOta(3);failOta("compressor state not confirmed at activation");return;}
       if(!installer.activate()){saveOta(3);failOta("boot selection failed");return;}
       Serial.println("OTA_EVENT OTA_VERIFY_PASS; OTA_RESTART");ESP.restart();
     }

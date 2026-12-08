@@ -12,8 +12,9 @@ public:
  enum State { IDLE, WAITING, DOWNLOADING, VERIFIED, FAILED };
  bool begin();
  bool start(const OtaManifest& manifest);
- void permit(bool safe){safeAt.store(safe?millis():0);}
- bool allowed() const {uint32_t t=safeAt.load();return t&&uint32_t(millis()-t)<1000;}
+ // Main loop grants once after confirming standby or acknowledged inhibit.
+ void permit(bool safe){permission.store(safe); }
+ bool allowed() const {return permission.load();}
  State state() const{return State(phase.load());}
  void status();
  bool activate();
@@ -21,7 +22,8 @@ public:
 private:
  OtaManifest candidate{}; TaskHandle_t task=nullptr;
  std::atomic<int> phase{IDLE},error{0};
- std::atomic<uint32_t> safeAt{0},written{0},before{0},after{0};
+ std::atomic<bool> permission{false};
+ std::atomic<uint32_t> written{0},before{0},after{0};
  const esp_partition_t* destination=nullptr;
  static void entry(void*);void run();
 };
