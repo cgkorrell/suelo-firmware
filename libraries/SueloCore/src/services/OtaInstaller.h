@@ -17,6 +17,7 @@ public:
  bool allowed() const {return permission.load();}
  State state() const{return State(phase.load());}
  void status();
+ int lastError() const{return error.load();}
  bool activate();
  void clear(){if(state()==FAILED||state()==VERIFIED)phase.store(IDLE);}
 private:

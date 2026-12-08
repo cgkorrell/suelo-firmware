@@ -1,5 +1,9 @@
 // SUELO telemetry receiver v1. Install in a spreadsheet-bound Apps Script project.
-const HEADERS = ['record_id','utc','uptime_ms','sht_inlet_c','sht_inlet_rh','sht_outlet_c','sht_outlet_rh','inlet_dew_point_c','evap_inlet_c','comp_outlet_c','earth_tube_outlet_c','earth_tube_inlet_c','earth_tube_60_c','earth_tube_120_c','hx_raw','hx_grams','zaf_power','zaf_relay_reported','zaf_inhibit','zaf_lockout','zaf_permission','zaf_fan_code','zaf_status_age_ms','external_pwm_duty','free_heap_bytes','min_heap_bytes'];
+const LEGACY_HEADERS = ['record_id','utc','uptime_ms','sht_inlet_c','sht_inlet_rh','sht_outlet_c','sht_outlet_rh','inlet_dew_point_c','evap_inlet_c','comp_outlet_c','earth_tube_outlet_c','earth_tube_inlet_c','earth_tube_60_c','earth_tube_120_c','hx_raw','hx_grams','zaf_power','zaf_relay_reported','zaf_inhibit','zaf_lockout','zaf_permission','zaf_fan_code','zaf_status_age_ms','external_pwm_duty','free_heap_bytes','min_heap_bytes'];
+const HEADERS = LEGACY_HEADERS.concat(['firmware_version','firmware_build','system_state','ota_state']);
+const EVENT_HEADERS = ['event_id','utc','received_utc','device','firmware_build','target_build','system_state','event','error'];
+const SYSTEM_STATES=['MANUAL','OTA_MAINTENANCE','OTA_FAILED','OTA_BOOT_VALIDATION'];
+const OTA_STATES=['NOT_CHECKED','CHECKING','CURRENT','UPDATE_AVAILABLE','OLDER','CHECK_FAILED'];
 const DEVICES = ['AWG1','AWG2'];
 function setup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -10,12 +14,22 @@ function setup() {
     const s = ss.getSheetByName(name) || ss.insertSheet(name);
     if (s.getMaxColumns() < HEADERS.length) s.insertColumnsAfter(s.getMaxColumns(), HEADERS.length-s.getMaxColumns());
     if (!s.getLastRow()) s.getRange(1,1,1,HEADERS.length).setValues([HEADERS]);
-    else if (JSON.stringify(s.getRange(1,1,1,HEADERS.length).getValues()[0]) !== JSON.stringify(HEADERS)) throw Error('Header mismatch: '+name);
+    else {
+      const existing=s.getRange(1,1,1,HEADERS.length).getValues()[0];
+      if(JSON.stringify(existing.slice(0,LEGACY_HEADERS.length))!==JSON.stringify(LEGACY_HEADERS)) throw Error('Header mismatch: '+name);
+      const tail=existing.slice(LEGACY_HEADERS.length);
+      if(tail.every(v=>v===''))s.getRange(1,LEGACY_HEADERS.length+1,1,HEADERS.length-LEGACY_HEADERS.length).setValues([HEADERS.slice(LEGACY_HEADERS.length)]);
+      else if(JSON.stringify(existing)!==JSON.stringify(HEADERS))throw Error('Unexpected extra headers: '+name);
+    }
     s.setFrozenRows(1);
     s.getRange(1,1,1,HEADERS.length).setFontWeight('bold');
     s.getRange('A:B').setNumberFormat('@');
   }
   for (const name of ['PowerMonitor','Events','Devices','Configuration','Experiments','Dashboard']) if (!ss.getSheetByName(name)) ss.insertSheet(name);
+  const events=ss.getSheetByName('Events');
+  if(!events.getLastRow())events.getRange(1,1,1,EVENT_HEADERS.length).setValues([EVENT_HEADERS]);
+  else if(JSON.stringify(events.getRange(1,1,1,EVENT_HEADERS.length).getValues()[0])!==JSON.stringify(EVENT_HEADERS))throw Error('Events header mismatch');
+  events.setFrozenRows(1);events.getRange(1,1,1,EVENT_HEADERS.length).setFontWeight('bold');events.getRange('A:C').setNumberFormat('@');
   props.setProperty('SUELO_SHEET_ID',ss.getId());
 }
 function reply_(s) { return ContentService.createTextOutput(s).setMimeType(ContentService.MimeType.TEXT); }
@@ -24,26 +38,46 @@ function equalKey_(a,b) {
   let diff=0;for(let i=0;i<64;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;
 }
 function validRow_(r,device) {
-  return Array.isArray(r) && r.length===HEADERS.length && typeof r[0]==='string' && new RegExp('^'+device+'-[0-9a-f]{16}-[1-9][0-9]{0,9}$').test(r[0]) && typeof r[1]==='string' && /^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(r[1]) && Number.isFinite(Date.parse(r[1])) && Number.isInteger(r[2]) && r[2]>=0 && r[2]<=4294967295 && r.slice(3).every(v=>v===null||(typeof v==='number'&&Number.isFinite(v)));
+  return Array.isArray(r) && r.length===LEGACY_HEADERS.length && typeof r[0]==='string' && new RegExp('^'+device+'-[0-9a-f]{16}-[1-9][0-9]{0,9}$').test(r[0]) && typeof r[1]==='string' && /^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(r[1]) && Number.isFinite(Date.parse(r[1])) && Number.isInteger(r[2]) && r[2]>=0 && r[2]<=4294967295 && r.slice(3).every(v=>v===null||(typeof v==='number'&&Number.isFinite(v)));
+}
+function validTime_(v) {return typeof v==='string'&&(v===''||(/^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(v)&&Number.isFinite(Date.parse(v))));}
+function uint_(v) {return Number.isInteger(v)&&v>=0&&v<=4294967295;}
+function validEvent_(r,device) {return Array.isArray(r)&&r.length===7&&typeof r[0]==='string'&&new RegExp('^'+device+'-ota-[0-9a-f]{8}-[1-9][0-9]{0,9}$').test(r[0])&&validTime_(r[1])&&validTime_(r[2])&&uint_(r[3])&&uint_(r[4])&&r[4]>0&&r[0].endsWith('-'+r[4])&&[1,2,3].includes(r[5])&&Number.isInteger(r[6])&&r[6]>=-2147483648&&r[6]<=2147483647;}
+function append_(s,rows,width){if(!rows.length)return;const last=s.getLastRow(),end=last+rows.length;if(end>s.getMaxRows())s.insertRowsAfter(s.getMaxRows(),Math.max(1000,end-s.getMaxRows()));s.getRange(last+1,1,rows.length,width).setValues(rows);SpreadsheetApp.flush();}
+function receiveEvent_(ss,p){
+  const s=ss.getSheetByName('Events');if(!s||JSON.stringify(s.getRange(1,1,1,EVENT_HEADERS.length).getValues()[0])!==JSON.stringify(EVENT_HEADERS))return reply_('ERR:setup');
+  const [id,started,finished,source,target,outcome,error]=p.event,received=new Date().toISOString();
+  const rows=[];if(started)rows.push([id+'-begin',started,received,p.device,source||'',target,'OTA_MAINTENANCE','OTA_MAINTENANCE_BEGIN','']);
+  rows.push([id+'-end',finished,received,p.device,outcome===1?target:(outcome===3?target:source||''),target,outcome===1?'MANUAL':'OTA_FAILED',['','OTA_BOOT_PASS','OTA_FAILED','OTA_BOOT_FAIL'][outcome],error]);
+  const last=s.getLastRow();const fresh=rows.filter(r=>last<2||!s.getRange(2,1,last-1,1).createTextFinder(r[0]).matchEntireCell(true).findNext());
+  append_(s,fresh,EVENT_HEADERS.length);return reply_('OK:'+id+':1');
 }
 function doPost(e) {
   try {
     const body=e&&e.postData&&e.postData.contents;if(typeof body!=='string'||body.length>8192)return reply_('ERR:body');
     const p=JSON.parse(body),props=PropertiesService.getScriptProperties();
     if(!p||!equalKey_(p.key,props.getProperty('SUELO_KEY')))return reply_('ERR:auth');
-    if(p.v!==1||!DEVICES.includes(p.device)||!Array.isArray(p.rows)||p.rows.length<1||p.rows.length>5||!p.rows.every(r=>validRow_(r,p.device)))return reply_('ERR:schema');
-    const ids=p.rows.map(r=>r[0]);if(new Set(ids).size!==ids.length)return reply_('ERR:duplicate_in_batch');
+    if(![1,2].includes(p.v)||!DEVICES.includes(p.device))return reply_('ERR:schema');
+    const isEvent=p.v===2&&Object.prototype.hasOwnProperty.call(p,'event');
+    if(isEvent){if(p.rows!==undefined||!validEvent_(p.event,p.device))return reply_('ERR:schema');}
+    else {
+      if(!Array.isArray(p.rows)||p.rows.length<1||p.rows.length>5)return reply_('ERR:schema');
+      if(p.v===1){if(!p.rows.every(r=>validRow_(r,p.device)))return reply_('ERR:schema');}
+      else if(typeof p.firmware!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/.test(p.firmware)||!uint_(p.build)||!p.build||!p.rows.every(r=>Array.isArray(r)&&r.length===28&&validRow_(r.slice(0,26),p.device)&&Number.isInteger(r[26])&&r[26]>=0&&r[26]<SYSTEM_STATES.length&&Number.isInteger(r[27])&&r[27]>=0&&r[27]<OTA_STATES.length))return reply_('ERR:schema');
+      if(new Set(p.rows.map(r=>r[0])).size!==p.rows.length)return reply_('ERR:duplicate_in_batch');
+    }
     const lock=LockService.getScriptLock();if(!lock.tryLock(10000))return reply_('ERR:busy');
     try {
-      const s=SpreadsheetApp.openById(props.getProperty('SUELO_SHEET_ID')).getSheetByName(p.device);
+      const ss=SpreadsheetApp.openById(props.getProperty('SUELO_SHEET_ID'));if(isEvent)return receiveEvent_(ss,p);
+      const s=ss.getSheetByName(p.device);const ids=p.rows.map(r=>r[0]);
       if(!s||JSON.stringify(s.getRange(1,1,1,HEADERS.length).getValues()[0])!==JSON.stringify(HEADERS))return reply_('ERR:setup');
       const last=s.getLastRow(),start=Math.max(2,last-99);
       // Each device has one FIFO sender. Retries can only concern the most recent batch.
       const seen=new Set(last>=start?s.getRange(start,1,last-start+1,1).getValues().map(r=>r[0]):[]);
-      const rows=p.rows.filter(r=>!seen.has(r[0])).map(r=>r.map(v=>v===null?'':v));
-      if(rows.length){const end=last+rows.length;if(end>s.getMaxRows())s.insertRowsAfter(s.getMaxRows(),Math.max(1000,end-s.getMaxRows()));s.getRange(last+1,1,rows.length,HEADERS.length).setValues(rows);SpreadsheetApp.flush();}
+      const rows=p.rows.filter(r=>!seen.has(r[0])).map(r=>r.slice(0,26).map(v=>v===null?'':v).concat(p.v===1?['','','','']:[p.firmware,p.build,SYSTEM_STATES[r[26]],OTA_STATES[r[27]]]));
+      append_(s,rows,HEADERS.length);
       return reply_('OK:'+ids[ids.length-1]+':'+ids.length);
     } finally {lock.releaseLock();}
   } catch (_) {return reply_('ERR:server');}
 }
-function doGet(){return reply_('SUELO telemetry v1');}
+function doGet(){return reply_('SUELO telemetry v2 (v1 compatible)');}

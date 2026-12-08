@@ -31,12 +31,20 @@ jobs:
           arduino-cli lib install "HX711 Arduino Library@0.7.5"
 
       - name: Test cloud receiver
-        run: node tests/cloud/test_receiver.js
+        run: |
+          node tests/cloud/test_receiver.js
+          node tests/cloud/test_receiver_v2.js
 
       - name: Test OTA manifest parser
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_ota_manifest.cpp libraries/SueloCore/src/services/OtaManifest.cpp -o /tmp/ota-test
           /tmp/ota-test
+
+      - name: Test automatic OTA eligibility and release publication
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_ota_auto_policy.cpp -o /tmp/ota-auto-test
+          /tmp/ota-auto-test
+          python3 tests/host/test_publish_ota.py
 
       - name: Reject private configuration in CI
         run: |

@@ -1,0 +1,60 @@
+name: Publish approved OTA release
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Compile firmware workflow run ID (main branch)
+        required: true
+        type: string
+      device:
+        description: Device receiving the release
+        required: true
+        type: choice
+        options: [AWG1, AWG2]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ota-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate selected CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > run.json
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.conclusion == "success" and .head_branch == "main" and .head_repository.full_name == $repo and .path == ".github/workflows/compile.yml"' run.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: bench-${{ inputs.device }}
+          path: artifact
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: cgkorrell/suelo-awg-ota
+          ref: main
+          token: ${{ secrets.OTA_PUBLISH_TOKEN }}
+          path: distribution
+      - name: Verify binary and publish approved manifest
+        env:
+          DEVICE: ${{ inputs.device }}
+        run: |
+          python3 tools/publish_ota.py artifact/ota-publish distribution "$DEVICE"
+          cd distribution
+          git config user.name "SUELO OTA publisher"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$DEVICE"
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish approved OTA release for $DEVICE"
+            git push origin main
+          fi

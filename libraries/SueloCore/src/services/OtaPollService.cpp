@@ -27,9 +27,10 @@ void OtaPollService::run(){
   }
 }
 bool OtaPollService::newer(OtaManifest& out){Snapshot s{};if(!snapshots||xQueuePeek(snapshots,&s,0)!=pdPASS||!s.valid||s.busy||millis()-s.lastCheck>120000||s.manifest.build<=OTAConfig::BUILD)return false;out=s.manifest;return true;}
+uint8_t OtaPollService::stateCode(){Snapshot s{};if(!worker||!snapshots)return 0;xQueuePeek(snapshots,&s,0);return s.busy?1:!s.attempts?0:!s.valid?5:s.manifest.build>OTAConfig::BUILD?3:s.manifest.build==OTAConfig::BUILD?2:4;}
 void OtaPollService::printStatus(){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);
   const char* state=!worker?"UNAVAILABLE":s.busy?"CHECKING":!s.attempts?"NOT_CHECKED":!s.valid?"CHECK_FAILED":s.manifest.build>OTAConfig::BUILD?"UPDATE_AVAILABLE":s.manifest.build==OTAConfig::BUILD?"CURRENT":"OLDER";
-  Serial.printf("OTA state=%s polling=%d install=MANUAL current=%s build=%lu attempts=%lu failures=%lu http=%d slot=%lu check_age_ms=%lu\n",state,automatic.load(),OTAConfig::VERSION,(unsigned long)OTAConfig::BUILD,(unsigned long)s.attempts,(unsigned long)s.failures,s.http,(unsigned long)slot,(unsigned long)(s.attempts?millis()-s.lastCheck:0));
+  Serial.printf("OTA state=%s polling=%d current=%s build=%lu attempts=%lu failures=%lu http=%d slot=%lu check_age_ms=%lu\n",state,automatic.load(),OTAConfig::VERSION,(unsigned long)OTAConfig::BUILD,(unsigned long)s.attempts,(unsigned long)s.failures,s.http,(unsigned long)slot,(unsigned long)(s.attempts?millis()-s.lastCheck:0));
   Serial.printf("OTA manifest=%s\n",url);
   if(s.valid)Serial.printf("OTA candidate=%s build=%lu file=%s size=%lu sha256=%s\n",s.manifest.version,(unsigned long)s.manifest.build,s.manifest.file,(unsigned long)s.manifest.size,s.manifest.sha256);
 }
