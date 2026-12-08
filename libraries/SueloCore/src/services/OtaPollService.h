@@ -13,6 +13,7 @@ public:
   void enable(bool on){automatic.store(on);force.store(on);}
   bool check(){if(!worker)return false;force.store(true);return true;}
   void printStatus();
+  bool newer(OtaManifest& out);
 private:
   struct Snapshot {OtaManifest manifest;uint32_t attempts=0,failures=0,lastCheck=0;int http=0;bool valid=false,busy=false;};
   char id[16]{},url[192]{};uint32_t slot=0;
