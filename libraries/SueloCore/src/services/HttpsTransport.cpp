@@ -1,24 +1,42 @@
 #include "HttpsTransport.h"
 #include "GoogleRoots.h"
+#include "SmallHttpBody.h"
 #include <HTTPClient.h>
 #include <cstring>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <freertos/task.h>
 #include <NetworkClientSecure.h>
 namespace suelo {
 namespace {
 SemaphoreHandle_t lease=nullptr;
-class SmallResponse: public Stream {
-public:
-  char data[1025]{};size_t used=0;bool overflow=false;size_t limit;
-  explicit SmallResponse(size_t maxBytes):limit(maxBytes<=1024?maxBytes:1024){}
-  int available() override{return 0;}int read() override{return -1;}int peek() override{return -1;}void flush() override{}
-  size_t write(uint8_t b) override{return write(&b,1);}
-  size_t write(const uint8_t* b,size_t n) override{
-    if(n>limit-used){overflow=true;return 0;}
-    memcpy(data+used,b,n);used+=n;data[used]=0;return n;
+constexpr uint32_t NO_DATA_MS=12000,TOTAL_BODY_MS=30000;
+int readBody(HTTPClient& http,String& response,size_t limit){
+  String encoding=http.header("Transfer-Encoding");encoding.trim();
+  const bool chunked=encoding.equalsIgnoreCase("chunked");
+  if(encoding.length()&&!chunked&&!encoding.equalsIgnoreCase("identity"))return -120;
+  const int length=http.getSize();
+  SmallHttpBody parser(chunked?SmallHttpBody::CHUNKED:length>=0?SmallHttpBody::LENGTH:SmallHttpBody::CLOSE,limit,length>=0?size_t(length):0);
+  auto* stream=http.getStreamPtr();if(!stream&&parser.result()==SmallHttpBody::MORE)return -121;
+  uint8_t buffer[256];uint32_t start=millis(),last=start;
+  while(parser.result()==SmallHttpBody::MORE){
+    vTaskDelay(1);
+    if(millis()-start>=TOTAL_BODY_MS)return -122;
+    if(millis()-last>=NO_DATA_MS)return -123;
+    int available=stream->available();
+    if(available<=0){if(!http.connected()){parser.eof();break;}continue;}
+    size_t want=size_t(available);if(want>sizeof buffer)want=sizeof buffer;
+    int n=stream->read(buffer,want);if(n<0)return -124;if(!n)continue;
+    last=millis();
+    for(int i=0;i<n&&parser.result()==SmallHttpBody::MORE;++i)parser.feed(buffer[i]);
   }
-};
+  switch(parser.result()){
+    case SmallHttpBody::DONE: response=parser.data();return response.length()==parser.size()?200:-128;
+    case SmallHttpBody::TOO_LARGE:return -125;
+    case SmallHttpBody::TRUNCATED:return -126;
+    default:return -127;
+  }
+}
 }
 bool HttpsTransport::begin(){if(!lease)lease=xSemaphoreCreateMutex();return lease!=nullptr;}
 bool HttpsTransport::tryAcquire(){return lease&&xSemaphoreTake(lease,0)==pdTRUE;}
@@ -26,14 +44,21 @@ void HttpsTransport::release(){if(lease)xSemaphoreGive(lease);}
 int HttpsTransport::request(const char* url,const char* body,String& response,String& location,const char* roots,size_t limit){
   response="";location="";
   if(!url||strncmp(url,"https://",8))return -100;
+  const char* kind=roots?"GITHUB":"SHEETS";uint32_t start=millis();
   NetworkClientSecure client;client.setCACert(roots?roots:GOOGLE_ROOTS);client.setHandshakeTimeout(12);
   HTTPClient http;http.setConnectTimeout(8000);http.setTimeout(12000);http.setReuse(false);http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   if(!http.begin(client,String(url)))return -101;
-  const char* headers[]={"Location"};http.collectHeaders(headers,1);
+  const char* headers[]={"Location","Transfer-Encoding"};http.collectHeaders(headers,2);
   if(body)http.addHeader("Content-Type","application/json");
+  if(roots)http.addHeader("Cache-Control","no-cache");
+  vTaskDelay(1);
+  Serial.printf("HTTPS_BEGIN service=%s method=%s\n",kind,body?"POST":"GET");
   int code=body?http.POST((uint8_t*)body,strlen(body)):http.GET();
+  Serial.printf("HTTPS_HEADERS service=%s http=%d elapsed_ms=%lu\n",kind,code,(unsigned long)(millis()-start));
   if(code==302||code==303)location=http.header("Location");
-  if(code==200){SmallResponse sink(limit);int n=http.writeToStream(&sink);if(n<0||sink.overflow)code=-102;else response=sink.data;}
-  http.end();return code;
+  if(code==200)code=readBody(http,response,limit);
+  http.end();vTaskDelay(1);
+  Serial.printf("HTTPS_END service=%s result=%d bytes=%u elapsed_ms=%lu heap=%lu\n",kind,code,(unsigned)response.length(),(unsigned long)(millis()-start),(unsigned long)ESP.getFreeHeap());
+  return code;
 }
 }

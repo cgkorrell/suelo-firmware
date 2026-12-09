@@ -5,6 +5,7 @@
 #include "../services/OtaAutoPolicy.h"
 #include <esp_ota_ops.h>
 #include <esp_random.h>
+#include <esp_system.h>
 #include <esp_heap_caps.h>
 #include <stdio.h>
 #include <ctype.h>
@@ -40,6 +41,7 @@ public:
     if(!sheets.begin(id,network))Serial.println("Sheets initialization failed");
     if(!ota.begin(id,network))Serial.println("OTA polling initialization failed");
     installerReady=installer.begin(); restoreOta(id);
+    Serial.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
     Serial.printf("SUELO %s | %s | MANUAL BENCH QUALIFICATION\n",id,OTAConfig::VERSION);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
@@ -77,6 +79,11 @@ private:
   CloudOtaEvent event{};bool autoInstall=false,bootPending=false,eventQueued=false,eventStorageFault=false;
   uint32_t bootStart=0,lastAuto=0;
   bool persistEvent(){Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBytes("event",&event,sizeof event)==sizeof event;p.end();return ok;}
+  void setTelemetry(bool enabled){
+    if(maintenance||bootPending){telemetry=enabled;Serial.println("Telemetry changed for this boot only; OTA in progress, preference not saved");return;}
+    telemetry=enabled;Preferences p;bool ok=false;if(p.begin(otaNs,false)){ok=p.putBool("serialprint",enabled)==1;p.end();}
+    Serial.printf("Telemetry %s (%s)\n",enabled?"ON":"OFF",ok?"persistent":"RAM only: NVS save failed");
+  }
   bool setAuto(bool enabled){Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBool("auto",enabled)==1;p.end();if(ok)autoInstall=enabled;return ok;}
   bool clearEvent(){CloudOtaEvent old=event;event={};if(!persistEvent()){event=old;return false;}sheets.discardEvent(old.token);eventQueued=false;eventStorageFault=false;return true;}
   bool beginEvent(uint32_t source,uint32_t target){event={};event.magic=0x4f544502;event.token=esp_random();if(!event.token)event.token=1;event.sourceBuild=source;event.targetBuild=target;if(network.clockSynced())ConnectivityService::utc(event.started,sizeof event.started);eventQueued=false;return persistEvent();}
@@ -95,7 +102,7 @@ private:
   uint32_t lastCloud=0,lastLoop=0,maxLoop=0,commandCount=0,overflowCount=0;
   char line[320]={};size_t len=0;bool overflow=false;
   bool saveOta(uint8_t phase){journal.phase=phase;Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBytes("journal",&journal,sizeof journal)==sizeof journal;p.end();return ok;}
-  void restoreOta(const char* id){snprintf(otaNs,sizeof otaNs,"ota_%s",id);Preferences p;if(p.begin(otaNs,true)){if(p.getBytesLength("journal")==sizeof journal)p.getBytes("journal",&journal,sizeof journal);autoInstall=p.getBool("auto",false);if(p.getBytesLength("event")==sizeof event)p.getBytes("event",&event,sizeof event);p.end();}
+  void restoreOta(const char* id){snprintf(otaNs,sizeof otaNs,"ota_%s",id);Preferences p;if(p.begin(otaNs,true)){if(p.getBytesLength("journal")==sizeof journal)p.getBytes("journal",&journal,sizeof journal);autoInstall=p.getBool("auto",false);telemetry=p.getBool("serialprint",true);if(p.getBytesLength("event")==sizeof event)p.getBytes("event",&event,sizeof event);p.end();}
     if(event.magic!=0x4f544502||!memchr(event.started,0,sizeof event.started)||!memchr(event.finished,0,sizeof event.finished))event={};
     if(journal.magic!=0x4f544101){if(event.token&&!event.outcome){failedMaintenance=true;journal={0x4f544101,event.targetBuild,0,0,0,3};if(!saveOta(3))eventStorageFault=true;finishEvent(2,-230);}return;}
     if(journal.phase==3){if(event.token&&!event.outcome)finishEvent(2,-230);if(journal.sheetsOn&&sheets.enable())lastCloud=millis()-60000;failedMaintenance=true;Serial.println("OTA_EVENT OTA_FAILED_LATCH_RESTORED");return;}
@@ -234,8 +241,8 @@ private:
     if(failedMaintenance&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){Serial.println("OTA failure latch; inspect and acknowledge first");return;}
     if(!strcmp(line,"help"))help();
     else if(!strcmp(line,"status"))report();
-    else if(!strcmp(line,"telemetry on")){telemetry=true;Serial.println("Telemetry ON");}
-    else if(!strcmp(line,"telemetry off")){telemetry=false;Serial.println("Telemetry OFF");}
+    else if(!strcmp(line,"telemetry on")){setTelemetry(true);}
+    else if(!strcmp(line,"telemetry off")){setTelemetry(false);}
     else if(!strcmp(line,"memory"))memoryStatus();
     else if(!strcmp(line,"serial stats"))Serial.printf("SERIAL commands=%lu overflow=%lu max_loop_us=%lu\n",(unsigned long)commandCount,(unsigned long)overflowCount,(unsigned long)maxLoop);
     else if(!strcmp(line,"ota status"))otaStatus();

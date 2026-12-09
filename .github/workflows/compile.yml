@@ -46,6 +46,11 @@ jobs:
           /tmp/ota-auto-test
           python3 tests/host/test_publish_ota.py
 
+      - name: Test cooperative HTTP body decoder
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_small_http_body.cpp -o /tmp/http-body-test
+          /tmp/http-body-test
+
       - name: Reject private configuration in CI
         run: |
           test -z "$(find . -name PrivateConfig.h -print -quit)"

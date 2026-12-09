@@ -3,6 +3,7 @@
 #include "GithubRoots.h"
 #include "../config/OTAConfig.h"
 #include <esp_ota_ops.h>
+#include <esp_random.h>
 #include <cstring>
 namespace suelo {
 bool OtaPollService::begin(const char* device,ConnectivityService& net){
@@ -10,7 +11,7 @@ bool OtaPollService::begin(const char* device,ConnectivityService& net){
   strcpy(id,device);network=&net;const auto* p=esp_ota_get_next_update_partition(nullptr);slot=p?p->size:0;if(!slot)return false;
   snprintf(url,sizeof url,"%s%s/manifest.txt",OTAConfig::BASE_URL,id);
   snapshots=xQueueCreate(1,sizeof(Snapshot));if(!snapshots)return false;Snapshot s{};xQueueOverwrite(snapshots,&s);
-  if(xTaskCreatePinnedToCore(entry,"suelo-ota-poll",8192,this,1,&worker,0)!=pdPASS){vQueueDelete(snapshots);snapshots=nullptr;worker=nullptr;return false;}return true;
+  if(xTaskCreatePinnedToCore(entry,"suelo-ota-poll",8192,this,tskIDLE_PRIORITY,&worker,0)!=pdPASS){vQueueDelete(snapshots);snapshots=nullptr;worker=nullptr;return false;}return true;
 }
 void OtaPollService::entry(void* p){static_cast<OtaPollService*>(p)->run();}
 void OtaPollService::run(){
@@ -19,7 +20,8 @@ void OtaPollService::run(){
     if(!force.load()&&(!automatic.load()||int32_t(millis()-next)<0))continue;
     if(!HttpsTransport::tryAcquire())continue;
     force.exchange(false);s.busy=true;s.valid=false;s.manifest=OtaManifest{};xQueueOverwrite(snapshots,&s);
-    String body,location;int code=HttpsTransport::request(url,nullptr,body,location,GITHUB_ROOTS,1024);
+    char requestUrl[224];snprintf(requestUrl,sizeof requestUrl,"%s?nocache=%08lx",url,(unsigned long)esp_random());
+    String body,location;int code=HttpsTransport::request(requestUrl,nullptr,body,location,GITHUB_ROOTS,1024);
     HttpsTransport::release();s.http=code;++s.attempts;s.lastCheck=millis();s.busy=false;
     s.valid=code==200&&parseOtaManifest(body.c_str(),body.length(),id,slot,s.manifest);
     if(!s.valid)++s.failures;

@@ -17,7 +17,7 @@ bool GoogleSheetsService::begin(const char* device,ConnectivityService& net){
   if(!valid){memset(&config,0,sizeof config);return true;}staged=config;
   queue=xQueueCreate(CAP,sizeof(CloudSample));if(!queue)return false;
   eventQueue=xQueueCreate(1,sizeof(CloudOtaEvent));if(!eventQueue){vQueueDelete(queue);queue=nullptr;return false;}
-  if(xTaskCreatePinnedToCore(entry,"suelo-cloud",12288,this,1,&task,0)!=pdPASS){vQueueDelete(queue);vQueueDelete(eventQueue);queue=nullptr;eventQueue=nullptr;return false;}
+  if(xTaskCreatePinnedToCore(entry,"suelo-cloud",12288,this,tskIDLE_PRIORITY,&task,0)!=pdPASS){vQueueDelete(queue);vQueueDelete(eventQueue);queue=nullptr;eventQueue=nullptr;return false;}
   ready=true;return true;
 }
 bool GoogleSheetsService::stageUrl(const char* v){if(!validUrl(v))return false;strcpy(staged.url,v);return true;}
