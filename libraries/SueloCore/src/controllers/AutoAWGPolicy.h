@@ -1,0 +1,86 @@
+#pragma once
+#include <stdint.h>
+#include <math.h>
+namespace suelo {
+// Bench commissioning defaults, not manufacturer-rated limits.
+struct AutoAWGConfig {
+  float startRH=50, stopRH=45, frostC=-5, thawC=5, hotC=75;
+  uint32_t frostMs=120000, thawMs=60000, maxDefrostMs=1800000, minOffMs=200000;
+  uint8_t externalDuty[3]={40,70,100};
+  bool valid()const{return isfinite(startRH)&&isfinite(stopRH)&&stopRH>=10&&startRH<=95&&startRH>stopRH&&isfinite(frostC)&&frostC>=-20&&frostC<=0&&isfinite(thawC)&&thawC>=1&&thawC<=20&&isfinite(hotC)&&hotC>=40&&hotC<=85&&frostMs>=10000&&frostMs<=600000&&thawMs>=10000&&thawMs<=600000&&minOffMs>=190000&&minOffMs<=900000&&maxDefrostMs>minOffMs&&maxDefrostMs>thawMs&&maxDefrostMs<=7200000&&externalDuty[0]<=externalDuty[1]&&externalDuty[1]<=externalDuty[2]&&externalDuty[2]<=100;}
+};
+class AutoAWGPolicy {
+public:
+  enum State : uint8_t { MANUAL=0, WAIT=4, STARTING=5, RUN=6, DEFROST=7, FAULT=8, STOPPING=9 };
+  enum Fault : uint8_t { NONE, SENSOR, HOT, LINK, COMMAND, POWER, DEFROST_TIMEOUT, START_TIMEOUT, INHIBIT_TIMEOUT, FAN, MODE };
+  enum Action : uint8_t { NOTHING, INHIBIT, RELEASE, CONTINUOUS, SET_FAN, MUTE };
+  struct Input {bool valid=false,power=false,relay=false,inhibited=false,permission=false,lockout=false,armed=false,busy=false,sensors=false; int fan=-1;uint8_t mode=0;float air=0,rh=0,evap=0,hot=0;};
+  struct Output {Action action=NOTHING;int fan=2;};
+  AutoAWGConfig cfg{};
+  State state=MANUAL; Fault fault=NONE;
+  uint32_t entered=0,offSince=0;
+  int desiredFan=2; bool muted=false;
+  bool owned()const{return state!=MANUAL;}
+  bool humidityDemand()const{return demand;}
+  uint32_t conditionMs(uint32_t now)const{return conditionActive?now-conditionAt:0;}
+  bool offVerified()const{return offConfirmed;}
+  uint32_t offMs(uint32_t now)const{return offConfirmed?now-offSince:0;}
+  static const char* name(State s){switch(s){case WAIT:return "AUTO_WAIT";case STARTING:return "AUTO_STARTING";case RUN:return "AUTO_RUN";case DEFROST:return "AUTO_DEFROST";case FAULT:return "AUTO_FAULT";case STOPPING:return "AUTO_STOPPING";default:return "MANUAL";}}
+  static const char* reason(Fault f){switch(f){case SENSOR:return "SENSOR";case HOT:return "HOT";case LINK:return "LINK";case COMMAND:return "COMMAND";case POWER:return "POWER";case DEFROST_TIMEOUT:return "DEFROST_TIMEOUT";case START_TIMEOUT:return "START_TIMEOUT";case INHIBIT_TIMEOUT:return "INHIBIT_TIMEOUT";case FAN:return "FAN";case MODE:return "MODE";default:return "NONE";}}
+  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;demand=false;sampleIndex=0;offSince=now;desiredFan=i.fan;sampleCount=0;sampleAt=now-5000;decisionAt=now;fanAt=now;transition(WAIT,now);return true;}
+  void stop(uint32_t now){if(owned()&&state!=FAULT)transition(STOPPING,now);}
+  bool leaveFault(const Input& i){if(state!=FAULT||muted||!i.valid||i.busy||i.relay||(i.power&&!i.inhibited))return false;state=MANUAL;fault=NONE;return true;}
+  void trip(Fault f,uint32_t now){if(state!=FAULT){fault=f;desiredFan=2;transition(FAULT,now);}}
+  Output tick(uint32_t now,const Input& i){
+    if(!owned())return {};
+    if(!i.valid){trip(LINK,now);muted=true;return {MUTE,2};}
+    if(!i.armed&&state!=FAULT)trip(COMMAND,now);
+    if(!i.power&&state!=FAULT)trip(POWER,now);
+    if(!i.sensors&&state!=FAULT)trip(SENSOR,now);
+    if(i.sensors&&i.hot>=cfg.hotC)trip(HOT,now);
+    if(state==FAULT){desiredFan=2;if(muted)return {MUTE,2};if(i.busy)return {};if(!i.power)return {};if(!i.armed){if(i.inhibited&&!i.relay)return {};muted=true;return {MUTE,2};}if(!i.inhibited||i.relay){if(now-entered>=15000){muted=true;return {MUTE,2};}return {INHIBIT,2};}return i.fan<0||i.fan==2?Output{}:Output{SET_FAN,2};}
+    if(state==STOPPING){if(!i.relay&&i.inhibited&&!i.busy){transition(MANUAL,now);return {};}if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {NOTHING,2};}return i.busy?Output{}:Output{INHIBIT,2};}
+    if(i.rh>=cfg.startRH)demand=true;else if(i.rh<=cfg.stopRH)demand=false;
+    if(i.relay)offSince=now;
+    // 3 fresh readings, 5 seconds apart; no stale samples retained after long gaps.
+    if(now-sampleAt>=5000){if(now-sampleAt>10000)sampleCount=0;sampleAt=now;airSamples[sampleIndex]=i.air;sampleIndex=(sampleIndex+1)%3;if(sampleCount<3)++sampleCount;}
+    if(state==DEFROST){
+      desiredFan=2;
+      if(i.relay||!i.inhibited){resetCondition();if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {};}return i.busy?Output{}:Output{INHIBIT,2};}
+      if(now-entered>=cfg.maxDefrostMs){trip(DEFROST_TIMEOUT,now);return {};}
+      if(!offConfirmed){offConfirmed=true;offSince=now;}
+      if(condition(now,i.evap>cfg.thawC,cfg.thawMs)&&now-offSince>=cfg.minOffMs){transition(WAIT,now);offConfirmed=true;return {};}
+      return i.busy||i.fan==2?Output{}:Output{SET_FAN,2};
+    }
+    if(now-decisionAt>=15000&&sampleCount==3){decisionAt=now;float a=(airSamples[0]+airSamples[1]+airSamples[2])/3.f;int next=desiredFan;if(next==0&&a<17.5f)next=1;else if(next==1&&a<16.5f)next=2;else if(next==1&&a>17.8f)next=0;else if(next==2&&a>16.8f)next=1;if(next!=desiredFan&&now-fanAt>=15000){desiredFan=next;fanAt=now;}}
+    if(state==RUN||state==STARTING){
+      if(!demand){transition(WAIT,now);offConfirmed=false;return i.busy?Output{}:Output{INHIBIT,desiredFan};}
+      if(i.mode!=16){trip(MODE,now);return {};}
+      if(i.relay){if(state==STARTING)transition(RUN,now);if(condition(now,i.evap<cfg.frostC,cfg.frostMs)){transition(DEFROST,now);desiredFan=2;return i.busy?Output{}:Output{INHIBIT,2};}}
+      else {resetCondition();if(state==RUN){transition(WAIT,now);offConfirmed=false;return i.busy?Output{}:Output{INHIBIT,desiredFan};}if(now-entered>=60000){trip(START_TIMEOUT,now);return {};}}
+    }
+    if(state==WAIT){
+      if(i.relay||!i.inhibited){offConfirmed=false;if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {};}return i.busy?Output{}:Output{INHIBIT,desiredFan};}
+      if(!offConfirmed){offConfirmed=true;offSince=now;}
+      if(i.busy)return {};
+      if(i.mode!=16){if(now-entered>=30000){trip(MODE,now);return {};}return {CONTINUOUS,desiredFan};}
+      if(i.fan<0){trip(FAN,now);return {};}
+      if(i.fan!=desiredFan)return {SET_FAN,desiredFan};
+      // No release until off dwell and factory lockout clear.
+      if(demand&&!i.lockout&&now-offSince>=cfg.minOffMs){transition(STARTING,now);return {RELEASE,desiredFan};}
+      return {};
+    }
+    if(i.fan<0){trip(FAN,now);return {};}
+    if(!i.busy&&i.fan!=desiredFan)return {SET_FAN,desiredFan};
+    return {};
+  }
+private:
+  bool demand=false,offConfirmed=false,conditionActive=false;
+  uint32_t conditionAt=0,conditionSample=0,sampleAt=0,decisionAt=0,fanAt=0;
+  unsigned sampleCount=0,sampleIndex=0;float airSamples[3]{};
+  void resetCondition(){conditionActive=false;}
+  void transition(State s,uint32_t now){state=s;entered=now;resetCondition();offConfirmed=false;conditionSample=now-10000;}
+  // Qualifying samples every 10 s; reset immediately on a contrary reading or gap.
+  bool condition(uint32_t now,bool qualifies,uint32_t duration){if(!qualifies){resetCondition();return false;}if(now-conditionSample<10000)return false;if(now-conditionSample>15000)resetCondition();conditionSample=now;if(!conditionActive){conditionActive=true;conditionAt=now;}return now-conditionAt>=duration;}
+};
+}

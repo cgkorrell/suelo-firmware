@@ -72,6 +72,13 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_retry_backoff.cpp -o /tmp/backoff-test
           /tmp/backoff-test
 
+      - name: Test autonomous AWG policy
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_auto_awg.cpp -o /tmp/awg-auto-test
+          /tmp/awg-auto-test
+          g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/stubs -Ilibraries/SueloCore/src tests/host/test_zafro.cpp libraries/SueloCore/src/drivers/ZAFRODriver.cpp -o /tmp/zafro-test
+          /tmp/zafro-test
+
       - name: Reject private configuration in CI
         run: |
           test -z "$(find . -name PrivateConfig.h -print -quit)"

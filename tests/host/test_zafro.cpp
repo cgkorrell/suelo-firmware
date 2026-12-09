@@ -41,5 +41,7 @@ int main(){
   assert(d.setPower(true));d.update();assert(lastTx()[1]==0x69);pair(d);size_t n=txEdges.size();mockTime+=3501000;d.update();assert(!d.isArmed());assert(txEdges.size()==n);assert(!d.isBusy());
   // Stale detection and recovery; no automatic re-arm.
   mockTime+=3000000;d.update();assert(!d.isOnline());inject(d,b);assert(d.isOnline()&&!d.isArmed());
+  // Explicit communication-loss fallback sends no further heartbeat and cannot re-arm.
+  d.muteForFault();assert(d.txMuted());size_t mutedCount=txEdges.size();mockTime+=8000000;d.update();assert(txEdges.size()==mutedCount);inject(d,b);assert(d.isOnline()&&!d.arm());assert(txEdges.size()==mutedCount);
   std::puts("PASS: heartbeat, RX checksum, power, inhibit, release/lockout, fan, mode, standby, ACK timeout, stale/recovery");
 }

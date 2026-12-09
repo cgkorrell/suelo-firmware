@@ -15,6 +15,7 @@ int main(){
  assert(TelemetryJournal::crc32("123456789",9)==0xcbf43926U);
  char line[TelemetryJournal::MAX_LINE];auto r=row(1);size_t len=TelemetryJournal::encode(r,line,sizeof line);assert(len>0);CloudSample parsed{};assert(TelemetryJournal::decode(line,parsed));assert(!strcmp(parsed.recordId,r.recordId)&&parsed.uptime==r.uptime&&parsed.values[0]==r.values[0]&&std::isnan(parsed.values[1])&&parsed.values[11]==-165128);
  len=TelemetryJournal::encode(r,line,sizeof line);line[6]^=1;assert(!TelemetryJournal::decode(line,parsed));assert(!TelemetryJournal::encode(r,line,8));
+ for(uint8_t state=4;state<=9;++state){auto arow=row(1);arow.systemState=state;arow.build=50001;strcpy(arow.firmware,"0.5.0-rc1");assert(TelemetryJournal::encode(arow,line,sizeof line)&&TelemetryJournal::decode(line,parsed)&&parsed.systemState==state&&parsed.build==50001);}auto badState=row(1);badState.systemState=10;assert(!TelemetryJournal::encode(badState,line,sizeof line));
  auto u=row(1,"");assert(TelemetryJournal::encode(u,line,sizeof line)&&TelemetryJournal::decode(line,parsed)&&parsed.timeQuality==0&&parsed.utc[0]==0);
  auto extreme=row(2);for(auto& v:extreme.values)v=-std::numeric_limits<float>::max();assert(TelemetryJournal::encode(extreme,line,sizeof line)&&TelemetryJournal::decode(line,parsed)&&parsed.values[0]==extreme.values[0]);
  auto bad=row(1);strcpy(bad.recordId,"AWG2-0123456789abcdef-1");assert(j.append(bad)==TelemetryJournal::BAD_ID);

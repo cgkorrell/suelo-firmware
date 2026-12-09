@@ -9,7 +9,7 @@
 namespace suelo {
 class ZAFRODriver {
   int ZAFRO_TX=32, ZAFRO_RX=35;
-  bool started=false;
+  bool started=false,heartbeatMuted=false;
   static constexpr uint32_t HB=3830000, PAIR=39500, STALE=6000;
 struct Edge {uint32_t t; uint8_t level;};
 static constexpr unsigned Q=2048; volatile Edge ring[Q]; volatile unsigned wr=0,rd=0; volatile uint32_t drops=0;
@@ -40,7 +40,7 @@ uint8_t queued=0,waiting=0;uint32_t issued=0,priorGood=0;int oldFan=-1;uint8_t o
 bool failed=false;int wantPower=-1,wantFan=-1,wantMode=-1,wantInhibit=-1; unsigned modeSteps=0,fanSteps=0;
 void cancel(){queued=waiting=0;wantPower=wantFan=wantMode=wantInhibit=-1;modeSteps=fanSteps=0;}
 bool enqueue(uint8_t c){if(!armed||!fresh()||queued||waiting||pairAt)return false;queued=c;return true;}
-void serviceTX(){uint64_t now=esp_timer_get_time();if(pairAt&&now>=pairAt){pairAt=0;transmit(0);return;}if(pairAt)return;if(queued){if(!armed||!fresh()){queued=0;return;}waiting=queued;queued=0;oldFan=fan();oldMode=st[7];oldPower=on();oldInhibit=inhibit();priorGood=good;issued=millis();transmit(waiting);return;}if(now>=nextHB)transmit(0);}
+void serviceTX(){if(heartbeatMuted)return;uint64_t now=esp_timer_get_time();if(pairAt&&now>=pairAt){pairAt=0;transmit(0);return;}if(pairAt)return;if(queued){if(!armed||!fresh()){queued=0;return;}waiting=queued;queued=0;oldFan=fan();oldMode=st[7];oldPower=on();oldInhibit=inhibit();priorGood=good;issued=millis();transmit(waiting);return;}if(now>=nextHB)transmit(0);}
 void ack(){if(!waiting)return;bool yes=false;if(good!=priorGood&&fresh()&&int32_t(lastFrameStart-commandStart)>=0){switch(waiting){case 0x69:yes=(on()||standby())&&on()!=oldPower;break;case 0x67:yes=fan()>=0&&fan()!=oldFan;break;case 0x68:yes=st[7]!=oldMode;break;case 0x6c:yes=inhibit()&&!relay();break;case 0x6d:yes=!inhibit() && (st[10]&64);break;}}if(yes){Serial.printf("ACK %02X\n",waiting);waiting=0;}else if(millis()-issued>3500){Serial.printf("ACK TIMEOUT %02X; no blind retry\n",waiting);failed=true;armed=false;cancel();}}
 void goals(){if(!armed||!fresh()||waiting||queued||pairAt)return;if(wantPower>=0){if((on()||standby())&&on()==(bool)wantPower)wantPower=-1;else if(on()||standby()){enqueue(0x69);return;}else{Serial.println("Power goal failed: unknown state");wantPower=-1;return;}}if(!on()){if(wantInhibit>=0||wantMode>=0||wantFan>=0){Serial.println("Goal cancelled: power not ON");cancel();}return;}if(wantInhibit>=0){if(inhibit()==(bool)wantInhibit&&(wantInhibit?!relay():!!(st[10]&64)))wantInhibit=-1;else{enqueue(wantInhibit?0x6c:0x6d);return;}}if(wantMode>=0){if(st[7]==wantMode)wantMode=-1;else{if(modeSteps>=4){Serial.println("Mode goal failed");wantMode=-1;}else if(enqueue(0x68))++modeSteps;return;}}if(wantFan>=0){if(fan()==wantFan)wantFan=-1;else if(fan()<0){Serial.println("Fan goal failed: state unknown");wantFan=-1;}else if(fan()>=0){if(fanSteps>=3){Serial.println("Fan goal failed");wantFan=-1;}else if(enqueue(0x67))++fanSteps;}}}
 
@@ -69,8 +69,12 @@ public:
   bool isStarted() const {return started;}
   bool isArmed() const {return armed;}
   bool isBusy() const {return queued||waiting||pairAt||wantPower>=0||wantFan>=0||wantMode>=0||wantInhibit>=0;}
-  bool arm(){if(!fresh()||(!on()&&!standby())||isBusy())return false;armed=true;failed=false;return true;}
+  bool arm(){if(heartbeatMuted||!fresh()||(!on()&&!standby())||isBusy())return false;armed=true;failed=false;return true;}
   void disarm(){armed=false;cancel();}
+  // Only called outside a paired heartbeat. Intentional link-loss fallback,
+  // not confirmation of physical compressor shutdown; explicit reboot to recover.
+  void muteForFault(){if(pairAt||heartbeatMuted)return;disarm();heartbeatMuted=true;Serial.println("ZAF TX MUTED: link-loss fallback requested; verify physical standby");}
+  bool txMuted()const{return heartbeatMuted;}
   bool ready(){return armed&&fresh()&&!isBusy();}
   bool togglePower(){return ready()&&(on()||standby())&&enqueue(0x69);}
   bool cycleFanSpeed(){return ready()&&on()&&enqueue(0x67);}
@@ -86,7 +90,7 @@ public:
   struct Status {bool valid,powerKnown,powerOn,relayReported,inhibited,permission,lockout,bucketCandidate,defrostIndicatorCandidate;int fanSpeed;uint8_t mode,humidity,targetHumidity;uint32_t ageMs;uint8_t raw[18];};
   Status getStatus(){Status v{};v.valid=fresh();v.powerKnown=v.valid&&(on()||standby());v.powerOn=v.valid&&on();v.relayReported=v.valid&&relay();v.inhibited=v.valid&&inhibit();v.permission=v.valid&&!!(st[10]&64);v.lockout=v.valid&&lockout();v.bucketCandidate=v.valid&&!!(st[9]&16);v.defrostIndicatorCandidate=v.valid&&!!(st[3]&4);v.fanSpeed=v.valid&&on()?fan():-1;v.mode=v.valid?st[7]:0;v.humidity=st[12];v.targetHumidity=st[11];v.ageMs=have?millis()-last:UINT32_MAX;memcpy(v.raw,st,18);return v;}
   void setRawLoggingEnabled(bool enable){verbose=enable;}
-  void printStatus(){status();if(fresh())Serial.printf("status_age_ms=%lu defrost_indicator_candidate=%d\n",(unsigned long)(millis()-last),!!(st[3]&4));Serial.printf("good=%lu bad=%lu dropped=%lu TX=%lu armed=%d fault=%d busy=%d\n",(unsigned long)good,(unsigned long)bad,(unsigned long)drops,(unsigned long)sent,armed,failed,isBusy());}
+  void printStatus(){status();if(fresh())Serial.printf("status_age_ms=%lu defrost_indicator_candidate=%d\n",(unsigned long)(millis()-last),!!(st[3]&4));Serial.printf("good=%lu bad=%lu dropped=%lu TX=%lu armed=%d fault=%d busy=%d heartbeat_muted=%d\n",(unsigned long)good,(unsigned long)bad,(unsigned long)drops,(unsigned long)sent,armed,failed,isBusy(),heartbeatMuted);}
   // No light or direct auto-humidity command; UI removed.
 };
 

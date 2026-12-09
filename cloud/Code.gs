@@ -4,7 +4,7 @@ const V2_HEADERS = LEGACY_HEADERS.concat(['firmware_version','firmware_build','s
 const HEADERS = V2_HEADERS.concat(['boot_id','sequence','time_quality','received_utc','upload_delay_s']);
 const TIME_QUALITY=['UNSYNCED','SYNCED','HOLDOVER'];
 const EVENT_HEADERS = ['event_id','utc','received_utc','device','firmware_build','target_build','system_state','event','error'];
-const SYSTEM_STATES=['MANUAL','OTA_MAINTENANCE','OTA_FAILED','OTA_BOOT_VALIDATION'];
+const SYSTEM_STATES=['MANUAL','OTA_MAINTENANCE','OTA_FAILED','OTA_BOOT_VALIDATION','AUTO_WAIT','AUTO_STARTING','AUTO_RUN','AUTO_DEFROST','AUTO_FAULT','AUTO_STOPPING'];
 const OTA_STATES=['NOT_CHECKED','CHECKING','CURRENT','UPDATE_AVAILABLE','OLDER','CHECK_FAILED'];
 const DEVICES = ['AWG1','AWG2'];
 function setup() {

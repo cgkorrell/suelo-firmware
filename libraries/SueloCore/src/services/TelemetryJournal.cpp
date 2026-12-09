@@ -22,7 +22,7 @@ bool add(char*& p,size_t& left,const char* fmt,...){va_list a;va_start(a,fmt);in
 bool safeText(const char* s,size_t cap,bool empty=false){size_t n=strnlen(s,cap);if(n==cap||(!n&&!empty))return false;for(size_t i=0;i<n;++i){unsigned char c=s[i];if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.'||c==':'))return false;}return true;}
 bool validId(const char* s){const char* first=strchr(s,'-');if(!first||first==s||first-s>=12)return false;const char* second=strchr(first+1,'-');if(!second||second-first!=17)return false;for(const char* p=first+1;p<second;++p)if(!((*p>='0'&&*p<='9')||(*p>='a'&&*p<='f')))return false;const char* p=second+1;size_t n=strlen(p);if(!n||n>10||*p=='0')return false;for(;*p;++p)if(*p<'0'||*p>'9')return false;return true;}
 bool validUtc(const char* s){if(strlen(s)!=20||s[4]!='-'||s[7]!='-'||s[10]!='T'||s[13]!=':'||s[16]!=':'||s[19]!='Z'||s[0]!='2'||s[1]!='0')return false;for(int i=0;i<19;++i)if(i!=4&&i!=7&&i!=10&&i!=13&&i!=16&&(s[i]<'0'||s[i]>'9'))return false;return true;}
-bool validRow(const CloudSample& s){if(!safeText(s.recordId,sizeof s.recordId)||!validId(s.recordId)||!safeText(s.utc,sizeof s.utc,true)||!safeText(s.firmware,sizeof s.firmware)||!isalnum((unsigned char)s.firmware[0])||!s.build||s.uptime>9007199254740991ULL||s.systemState>3||s.otaState>5||s.timeQuality>2)return false;for(const char* p=s.firmware;*p;++p)if(*p==':')return false;return s.timeQuality?validUtc(s.utc):s.utc[0]==0;}
+bool validRow(const CloudSample& s){if(!safeText(s.recordId,sizeof s.recordId)||!validId(s.recordId)||!safeText(s.utc,sizeof s.utc,true)||!safeText(s.firmware,sizeof s.firmware)||!isalnum((unsigned char)s.firmware[0])||!s.build||s.uptime>9007199254740991ULL||s.systemState>9||s.otaState>5||s.timeQuality>2)return false;for(const char* p=s.firmware;*p;++p)if(*p==':')return false;return s.timeQuality?validUtc(s.utc):s.utc[0]==0;}
 bool parseUint(const char* s,uint64_t& n,uint64_t max){if(!*s)return false;n=0;for(;*s;++s){if(*s<'0'||*s>'9')return false;unsigned d=*s-'0';if(n>max/10||(n==max/10&&d>max%10))return false;n=n*10+d;}return true;}
 char* token(char*& p){if(!p)return nullptr;char* t=p;char* comma=strchr(p,',');if(comma){*comma=0;p=comma+1;}else p=nullptr;return t;}
 // 0 complete line; 1 EOF; 2 incomplete final line; negative read/corruption.
@@ -53,7 +53,7 @@ bool TelemetryJournal::decode(char* line,CloudSample& s){
  s={};char* p=line;auto copy=[&](char* dst,size_t n){char* t=token(p);if(!t||strlen(t)>=n)return false;strcpy(dst,t);return true;};auto number=[&](uint64_t& v,uint64_t max){char* t=token(p);return t&&parseUint(t,v,max);};
  uint64_t v=0;if(!copy(s.recordId,sizeof s.recordId)||!copy(s.utc,sizeof s.utc)||!number(s.uptime,9007199254740991ULL))return false;
  for(float& x:s.values){char* t=token(p);if(!t)return false;if(!*t){x=NAN;continue;}char* end=nullptr;errno=0;x=strtof(t,&end);if(!end||end==t||*end||!std::isfinite(x))return false;}
- if(!number(v,3))return false;
+ if(!number(v,9))return false;
  s.systemState=uint8_t(v);if(!number(v,5))return false;
  s.otaState=uint8_t(v);
  if(!copy(s.firmware,sizeof s.firmware)||!number(v,UINT32_MAX))return false;
