@@ -1,5 +1,6 @@
 #include "GoogleSheetsService.h"
 #include "HttpsTransport.h"
+#include "RetryBackoff.h"
 #include "../config/OTAConfig.h"
 #include <Preferences.h>
 #include <esp_random.h>
@@ -65,10 +66,12 @@ void GoogleSheetsService::run(){
   JournalBatch disk{};CloudSample fallback[BATCH]{};unsigned n=0;
   uint32_t next=millis(),nextEvent=millis(),nextWrite=millis(),nextCheckpoint=millis(),nextRead=millis(),lastSend=millis();
   bool awaitingCheckpoint=false,draining=false,writeFault=false,readFault=false,ackFault=false;uint32_t sinceRead=0;
+  RetryBackoff uploadBackoff,eventBackoff;bool wasConnected=false;
   for(;;){
     vTaskDelay(pdMS_TO_TICKS(250));int expected=0;if(!gate.compare_exchange_strong(expected,1))continue;GateRelease release{gate};
     bool storage=storageEnabled.load();bool online=ready&&(automatic.load()||force.load())&&network->connected()&&network->clockSynced();
-    uint32_t now=millis();if(kick.exchange(false)){nextRead=now;next=now;nextWrite=now;nextCheckpoint=now;draining=true;}
+    uint32_t now=millis();bool connected=network->connected();if(connected&&!wasConnected){uploadBackoff.reset();eventBackoff.reset();next=now;nextRead=now;nextEvent=now;}wasConnected=connected;
+    if(kick.exchange(false)){nextRead=now;next=now;nextWrite=now;nextCheckpoint=now;draining=true;}
     auto storageResult=[&](int rc,bool& fault){if(rc==-10)return;fault=rc!=0;storageFault.store(writeFault||readFault||ackFault);if(rc){journalError.store(rc);++journalErrors;Serial.printf("JOURNAL error=%d; retained data not erased\n",rc);}else if(!storageFault.load())journalError.store(0);};
     // Checkpoint acknowledged data before reading another durable batch. A failed checkpoint
     // is retried, never interpreted as permission to discard or advance past data.
@@ -92,16 +95,17 @@ void GoogleSheetsService::run(){
       else nextWrite=millis()+(rc==-10?250:30000);
     }}
     if(!online)continue;
+    if(storage&&!writeFault&&uxQueueMessagesWaiting(queue))continue;
     CloudOtaEvent event{};
     if(automatic.load()&&eventQueue&&xQueuePeek(eventQueue,&event,0)==pdPASS&&event.token!=ackEvent.load()&&event.token!=discardedEvent.load()&&int32_t(millis()-nextEvent)>=0&&HttpsTransport::tryAcquire()){
       inFlight.store(true);++eventTries;bool ok=event.token!=discardedEvent.load()&&sendEvent(event);HttpsTransport::release();inFlight.store(false);
-      if(ok)ackEvent.store(event.token);else ++eventFails;nextEvent=millis()+(ok?1000:30000);continue;
+      if(ok){ackEvent.store(event.token);eventBackoff.reset();}else ++eventFails;nextEvent=millis()+(ok?1000:eventBackoff.failure());continue;
     }
     if(int32_t(millis()-next)<0)continue;
     // Do not bypass a healthy journal solely because the SD worker is momentarily busy.
     if(n&&storage&&!writeFault)continue;
     if(n){unsigned before=attempts.load();bool ok=upload(fallback,n);if(attempts.load()==before)continue;
-      if(ok){fallbackAcked.fetch_add(n);n=0;pending.store(0);lastSend=millis();next=millis()+1000;}else next=millis()+30000;continue;
+      if(ok){uploadBackoff.reset();fallbackAcked.fetch_add(n);n=0;pending.store(0);lastSend=millis();next=millis()+1000;}else next=millis()+uploadBackoff.failure();continue;
     }
     // Replay oldest unacknowledged records first. The entire on-card batch keeps its original
     // record IDs, firmware versions and collection times; no SD mount survives the TLS call.
@@ -112,8 +116,8 @@ void GoogleSheetsService::run(){
         if(disk.count){
           if(disk.count<BATCH&&!force.load()&&!draining&&accepted.load()!=0&&millis()-lastSend<300000){nextRead=millis()+60000;continue;}
           unsigned before=attempts.load();bool ok=upload(disk.rows,disk.count);if(attempts.load()==before){nextRead=millis()+250;continue;}
-          if(ok){awaitingCheckpoint=true;checkpointPending.store(true);lastSend=millis();nextCheckpoint=millis();next=millis()+1000;}
-          else {next=millis()+30000;nextRead=next;}continue;}
+          if(ok){uploadBackoff.reset();awaitingCheckpoint=true;checkpointPending.store(true);lastSend=millis();nextCheckpoint=millis();next=millis()+1000;}
+          else {next=millis()+uploadBackoff.failure();nextRead=next;}continue;}
         draining=false;nextRead=millis()+60000;
       }else if(rc==-10){nextRead=millis()+250;continue;}else {nextRead=millis()+30000;}
     }

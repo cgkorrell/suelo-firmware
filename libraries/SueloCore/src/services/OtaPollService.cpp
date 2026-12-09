@@ -1,5 +1,6 @@
 #include "OtaPollService.h"
 #include "HttpsTransport.h"
+#include "RetryBackoff.h"
 #include "GithubRoots.h"
 #include "../config/OTAConfig.h"
 #include <esp_ota_ops.h>
@@ -15,8 +16,8 @@ bool OtaPollService::begin(const char* device,ConnectivityService& net){
 }
 void OtaPollService::entry(void* p){static_cast<OtaPollService*>(p)->run();}
 void OtaPollService::run(){
-  Snapshot s{};uint32_t next=millis();
-  for(;;){vTaskDelay(pdMS_TO_TICKS(250));if(!network->connected()||!network->clockSynced())continue;
+  Snapshot s{};uint32_t next=millis();RetryBackoff backoff;bool wasConnected=false;
+  for(;;){vTaskDelay(pdMS_TO_TICKS(250));bool connected=network->connected();if(connected&&!wasConnected){backoff.reset();next=millis();}wasConnected=connected;if(!connected||!network->clockSynced())continue;
     if(!force.load()&&(!automatic.load()||int32_t(millis()-next)<0))continue;
     if(!HttpsTransport::tryAcquire())continue;
     force.exchange(false);s.busy=true;s.valid=false;s.manifest=OtaManifest{};xQueueOverwrite(snapshots,&s);
@@ -25,7 +26,7 @@ void OtaPollService::run(){
     HttpsTransport::release();s.http=code;++s.attempts;s.lastCheck=millis();s.busy=false;
     s.valid=code==200&&parseOtaManifest(body.c_str(),body.length(),id,slot,s.manifest);
     if(!s.valid)++s.failures;
-    xQueueOverwrite(snapshots,&s);next=millis()+OTAConfig::POLL_MS;
+    xQueueOverwrite(snapshots,&s);if(s.valid)backoff.reset();next=millis()+(s.valid?OTAConfig::POLL_MS:backoff.failure());
   }
 }
 bool OtaPollService::newer(OtaManifest& out){Snapshot s{};if(!snapshots||xQueuePeek(snapshots,&s,0)!=pdPASS||!s.valid||s.busy||millis()-s.lastCheck>120000||s.manifest.build<=OTAConfig::BUILD)return false;out=s.manifest;return true;}

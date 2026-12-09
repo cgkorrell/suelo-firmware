@@ -90,12 +90,20 @@ int TelemetryJournal::append(const CloudSample& row){
    }
   }
   if(size+len>MAX_FILE)rotate=true;
-  f.close();if(rotate){if(seg>=MAX_SEGMENT)return FULL;++seg;fresh=true;path(p,sizeof p,seg);if(SD.exists(p))return CONFLICT;}else offset=uint32_t(size);
+  f.close();if(rotate){if(seg>=MAX_SEGMENT)return FULL;++seg;fresh=true;path(p,sizeof p,seg);if(SD.exists(p)){Serial.printf("JOURNAL rotate path exists: %s\n",p);return CONFLICT;}}else offset=uint32_t(size);
  }
- // Append mode even for new segments: a stale/failed exists check must not truncate data.
+ // The single SD owner excludes other firmware writers. Use append mode even on
+ // new files, but do not trust size() on a newly created writable handle.
+ // Check existence before opening; close and reopen to refresh stat metadata.
+ // No existing file is truncated. Read-back verification remains mandatory.
+ if(fresh){
+  if(SD.exists(p)){Serial.printf("JOURNAL fresh path exists: %s\n",p);return CONFLICT;}
+  File created=SD.open(p,FILE_APPEND);if(!created)return IO;created.close();
+  File check=SD.open(p,FILE_READ);if(!check)return IO;size_t createdSize=check.size();check.close();
+  if(createdSize!=0){Serial.printf("JOURNAL fresh path nonempty: %s size=%llu\n",p,(unsigned long long)createdSize);return CONFLICT;}
+ }
  File f=SD.open(p,FILE_APPEND);if(!f)return IO;
- if(fresh&&f.size()!=0){f.close();return CONFLICT;}
- if(!fresh&&f.size()!=offset){f.close();return CONFLICT;}
+ if(f.size()!=offset){Serial.printf("JOURNAL append size conflict: %s expected=%lu actual=%llu\n",p,(unsigned long)offset,(unsigned long long)f.size());f.close();return CONFLICT;}
  if(fresh){if(f.write(reinterpret_cast<const uint8_t*>(HEADER),HLEN)!=HLEN){f.close();return IO;}offset=HLEN;}
  if(f.write(reinterpret_cast<const uint8_t*>(line),len)!=len){f.close();return IO;}
  f.flush();f.close();f=SD.open(p,FILE_READ);if(!f)return IO;bool ok=f.size()==uint64_t(offset)+len&&f.seek(offset)&&f.read(reinterpret_cast<uint8_t*>(scratch),len)==len&&!memcmp(line,scratch,len);f.close();return ok?OK:IO;
@@ -122,7 +130,7 @@ int TelemetryJournal::readBatch(JournalBatch& b){
   path(p,sizeof p,seg);if(!SD.exists(p)){if(seg==b.before.segment)return CORRUPT;return OK;}
   File f=SD.open(p,FILE_READ);if(!f)return b.count?OK:IO;int h=header(f);
   if(h<0){f.close();return b.count?OK:h;}
-  if(h==2){++b.partialTails;f.close();continue;}
+  if(h==2){if(f.size())++b.partialTails;f.close();continue;}
   if(!off)off=HLEN;
   for(;;){uint32_t next=0;int rc=readLine(f,off,line,sizeof line,next);if(rc==1||rc==2){if(rc==2)++b.partialTails;break;}if(rc<0){f.close();return b.count?OK:rc;}
    CloudSample& row=b.rows[b.count];if(!decode(line,row)||!validDevice(row)){f.close();return b.count?OK:CORRUPT;}

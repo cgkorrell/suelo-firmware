@@ -23,11 +23,12 @@ private:
  std::atomic<bool> working{false},mountedFlag{false};
  std::atomic<uint32_t> jobs{0},errors{0},elapsed{0},maxElapsed{0},heapBefore{0},heapAfter{0},capacityMiB{0},freeMiB{0},cardType{0};
  std::atomic<int> result{0};
+ std::atomic<uint32_t> lockMs{0},maxLockMs{0},fsMs{0},maxFsMs{0};
  static void entry(void* arg);void run();
  int execute(Job job);
  int (*journalOperation)(void*)=nullptr; void* journalContext=nullptr;
  std::atomic<int> journalResult{0};std::atomic<bool> journalComplete{false};
  std::atomic<uint32_t> mounts{0},unmounts{0},stressPassed{0},stackFree{0};
- int mount();int unmount();int info();int test();int files();
+ int mount(bool query=true);int unmount();int info();int test();int files();
 };
 }

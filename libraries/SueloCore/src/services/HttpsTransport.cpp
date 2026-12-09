@@ -1,8 +1,10 @@
 #include "HttpsTransport.h"
+#include "ServiceLog.h"
 #include "GoogleRoots.h"
 #include "SmallHttpBody.h"
 #include <HTTPClient.h>
 #include <cstring>
+#include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -11,6 +13,7 @@
 namespace suelo {
 namespace {
 SemaphoreHandle_t lease=nullptr;
+std::atomic<bool> sdWaiting{false};
 constexpr uint32_t NO_DATA_MS=12000,TOTAL_BODY_MS=30000;
 int readBody(HTTPClient& http,String& response,size_t limit){
   String encoding=http.header("Transfer-Encoding");encoding.trim();
@@ -40,7 +43,9 @@ int readBody(HTTPClient& http,String& response,size_t limit){
 }
 }
 bool HttpsTransport::begin(){if(!lease)lease=xSemaphoreCreateMutex();return lease!=nullptr;}
-bool HttpsTransport::tryAcquire(){return lease&&xSemaphoreTake(lease,0)==pdTRUE;}
+bool HttpsTransport::tryAcquire(){if(sdWaiting.load()||!lease||xSemaphoreTake(lease,0)!=pdTRUE)return false;if(sdWaiting.load()){xSemaphoreGive(lease);return false;}return true;}
+bool HttpsTransport::tryAcquireStorage(){return lease&&xSemaphoreTake(lease,0)==pdTRUE;}
+void HttpsTransport::storageWaiting(bool waiting){sdWaiting.store(waiting);}
 void HttpsTransport::release(){if(lease)xSemaphoreGive(lease);}
 int HttpsTransport::request(const char* url,const char* body,String& response,String& location,const char* roots,size_t limit){
   response="";location="";
@@ -55,17 +60,17 @@ int HttpsTransport::request(const char* url,const char* body,String& response,St
   if(body)http.addHeader("Content-Type","application/json");
   if(roots)http.addHeader("Cache-Control","no-cache");
   vTaskDelay(1);
-  Serial.printf("HTTPS_BEGIN service=%s method=%s\n",kind,body?"POST":"GET");
+  if(serviceDebug())Serial.printf("HTTPS_BEGIN service=%s method=%s\n",kind,body?"POST":"GET");
   int code=body?http.POST((uint8_t*)body,strlen(body)):http.GET();
-  Serial.printf("HTTPS_HEADERS service=%s http=%d elapsed_ms=%lu\n",kind,code,(unsigned long)(millis()-start));
+  if(code<0||serviceDebug())Serial.printf("HTTPS_HEADERS service=%s http=%d elapsed_ms=%lu\n",kind,code,(unsigned long)(millis()-start));
   if(code<0){char err[128]={};int tls=client.lastError(err,sizeof err);err[sizeof err-1]=0;
     Serial.printf("HTTPS_FAIL service=%s http=%d tls=%d detail=%s\n",kind,code,tls,err);
   }
   if(code==302||code==303)location=http.header("Location");
   if(code==200)code=readBody(http,response,limit);
   http.end();vTaskDelay(1);
-  Serial.printf("HTTPS_END service=%s result=%d bytes=%u elapsed_ms=%lu heap=%lu\n",kind,code,(unsigned)response.length(),(unsigned long)(millis()-start),(unsigned long)ESP.getFreeHeap());
-  Serial.printf("HTTPS_MEM service=%s internal_before=%lu largest_before=%lu internal_after=%lu largest_after=%lu stack_free_bytes=%lu\n",kind,(unsigned long)freeBefore,(unsigned long)largestBefore,(unsigned long)heap_caps_get_free_size(caps),(unsigned long)heap_caps_get_largest_free_block(caps),(unsigned long)uxTaskGetStackHighWaterMark(nullptr));
+  if(code<0||serviceDebug())Serial.printf("HTTPS_END service=%s result=%d bytes=%u elapsed_ms=%lu heap=%lu\n",kind,code,(unsigned)response.length(),(unsigned long)(millis()-start),(unsigned long)ESP.getFreeHeap());
+  if(code<0||serviceDebug())Serial.printf("HTTPS_MEM service=%s internal_before=%lu largest_before=%lu internal_after=%lu largest_after=%lu stack_free_bytes=%lu\n",kind,(unsigned long)freeBefore,(unsigned long)largestBefore,(unsigned long)heap_caps_get_free_size(caps),(unsigned long)heap_caps_get_largest_free_block(caps),(unsigned long)uxTaskGetStackHighWaterMark(nullptr));
   return code;
 }
 }

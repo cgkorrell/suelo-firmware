@@ -67,6 +67,11 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -Wno-misleading-indentation -Itests/host/cloud_stubs -Itests/host/sd_stubs -Ilibraries/SueloCore/src tests/host/test_cloud_journal_flow.cpp libraries/SueloCore/src/services/GoogleSheetsService.cpp libraries/SueloCore/src/services/TelemetryJournal.cpp -o /tmp/cloud-flow-test
           /tmp/cloud-flow-test
 
+      - name: Test retry backoff
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_retry_backoff.cpp -o /tmp/backoff-test
+          /tmp/backoff-test
+
       - name: Reject private configuration in CI
         run: |
           test -z "$(find . -name PrivateConfig.h -print -quit)"

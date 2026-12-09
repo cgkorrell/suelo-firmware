@@ -1,5 +1,6 @@
 #include "SdService.h"
 #include "HttpsTransport.h"
+#include "ServiceLog.h"
 #include <SPI.h>
 #include <SD.h>
 #include <esp_random.h>
@@ -34,7 +35,7 @@ void SdService::entry(void* arg){static_cast<SdService*>(arg)->run();}
 int SdService::execute(Job job){
  if(job==UNMOUNT)return unmount();
  if(job!=MOUNT&&job!=INFO&&job!=TEST&&job!=FILES&&job!=JOURNAL)return -11;
- int rc=mount();
+ int rc=mount(job!=JOURNAL);
  if(!rc){switch(job){case TEST:rc=test();break;case FILES:rc=files();break;case JOURNAL:rc=journalOperation?journalOperation(journalContext):-11;break;default:break;}}
  unmount();return rc;
 }
@@ -44,10 +45,14 @@ void SdService::run(){
   if(stress)stressPassed.store(0);
   for(unsigned cycle=0;cycle<(stress?100U:1U);++cycle){
    uint32_t wait=millis();bool lease=false;
-   while(millis()-wait<60000){if(HttpsTransport::tryAcquire()){lease=true;break;}vTaskDelay(pdMS_TO_TICKS(100));}
+   HttpsTransport::storageWaiting(true);
+   while(millis()-wait<60000){if(HttpsTransport::tryAcquireStorage()){lease=true;break;}vTaskDelay(pdMS_TO_TICKS(100));}
+   HttpsTransport::storageWaiting(false);
+   uint32_t waited=millis()-wait;lockMs.store(waited);if(waited>maxLockMs.load())maxLockMs.store(waited);
    if(!lease){rc=-10;break;}
    if(cycle==0)heapBefore.store(ESP.getFreeHeap());
-   rc=execute(stress?TEST:static_cast<Job>(job));
+   uint32_t fsStart=millis();rc=execute(stress?TEST:static_cast<Job>(job));
+   uint32_t duration=millis()-fsStart;fsMs.store(duration);if(duration>maxFsMs.load())maxFsMs.store(duration);
    heapAfter.store(ESP.getFreeHeap());
    HttpsTransport::release();
    if(rc)break;
@@ -58,20 +63,21 @@ void SdService::run(){
   if(stress)Serial.printf("SD_STRESS RESULT passed=%lu/100 result=%d\n",(unsigned long)stressPassed.load(),rc);
   stackFree.store(uxTaskGetStackHighWaterMark(nullptr));
   uint32_t ms=millis()-start;elapsed.store(ms);if(ms>maxElapsed.load())maxElapsed.store(ms);result.store(rc);++jobs;if(rc)++errors;
-  Serial.printf("SD_JOB job=%lu result=%d elapsed_ms=%lu heap_before=%lu heap_after=%lu\n",(unsigned long)job,rc,(unsigned long)ms,(unsigned long)heapBefore.load(),(unsigned long)heapAfter.load());
+  if(rc||serviceDebug()||(job!=JOURNAL&&serviceLogLevel().load()>0))Serial.printf("SD_JOB job=%lu result=%d elapsed_ms=%lu heap_before=%lu heap_after=%lu\n",(unsigned long)job,rc,(unsigned long)ms,(unsigned long)heapBefore.load(),(unsigned long)heapAfter.load());
   if(job==JOURNAL){journalResult.store(rc);journalOperation=nullptr;journalContext=nullptr;journalComplete.store(true);}
   working.store(false);vTaskDelay(1);
  }
 }
-int SdService::mount(){
- if(mounted())return info();
+int SdService::mount(bool query){
+ if(mounted())return query?info():0;
  pinMode(csPin,OUTPUT);digitalWrite(csPin,HIGH);SPI.begin(clkPin,misoPin,mosiPin,csPin);
  if(!SD.begin(csPin,SPI,SPI_HZ,"/sd",2,false)||SD.cardType()==CARD_NONE){SD.end();SPI.end();return -20;}
- mountedFlag.store(true);++mounts;Serial.println("SD mounted at 4000000 Hz");return info();
+ mountedFlag.store(true);++mounts;if(serviceDebug())Serial.println("SD mounted at 4000000 Hz");return query?info():0;
 }
 int SdService::unmount(){
  if(mounted()){SD.end();SPI.end();mountedFlag.store(false);++unmounts;}
- Serial.println("SD unmounted");return 0;
+ if(serviceDebug())Serial.println("SD unmounted");
+ return 0;
 }
 int SdService::info(){
  if(!mounted())return -21;
@@ -99,6 +105,7 @@ int SdService::files(){
  unsigned count=0;while(count<32){File f=root.openNextFile();if(!f)break;Serial.printf("SD_FILE %s %.96s size=%llu\n",f.isDirectory()?"DIR":"FILE",f.name(),(unsigned long long)f.size());f.close();++count;vTaskDelay(1);}root.close();Serial.printf("SD_FILES count=%u limit=32\n",count);return 0;
 }
 void SdService::status(bool bootEnabled) const{
+ Serial.printf("SD_TIMING lock_ms=%lu max_lock_ms=%lu fs_ms=%lu max_fs_ms=%lu\n",(unsigned long)lockMs.load(),(unsigned long)maxLockMs.load(),(unsigned long)fsMs.load(),(unsigned long)maxFsMs.load());
  Serial.printf("SD_POLICY on_demand=1 mounts=%lu unmounts=%lu stress_passed=%lu stack_free_bytes=%lu capacity_cached=1\n",(unsigned long)mounts.load(),(unsigned long)unmounts.load(),(unsigned long)stressPassed.load(),(unsigned long)stackFree.load());
  Serial.printf("SD available=%d enabled=%d mounted=%d busy=%d spi_hz=%lu jobs=%lu errors=%lu last_result=%d last_ms=%lu max_ms=%lu heap_before=%lu heap_after=%lu capacity_mib=%lu free_mib=%lu\n",available(),bootEnabled,mounted(),busy(),(unsigned long)SPI_HZ,(unsigned long)jobs.load(),(unsigned long)errors.load(),result.load(),(unsigned long)elapsed.load(),(unsigned long)maxElapsed.load(),(unsigned long)heapBefore.load(),(unsigned long)heapAfter.load(),(unsigned long)capacityMiB.load(),(unsigned long)freeMiB.load());
 }

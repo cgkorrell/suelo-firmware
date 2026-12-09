@@ -23,13 +23,14 @@
 #include "../services/SdService.h"
 #include "../services/OtaPollService.h"
 #include "../config/OTAConfig.h"
+#include "../services/ServiceLog.h"
 namespace suelo {
 struct AWGPins {int sda,scl,jtmp,jfan,hxDat,hxClk,fan,tip,sdCs,sdClk,sdMosi,sdMiso,zafTx,zafRx;};
 // Manual bench coordinator; no automatic thermal/humidity control.
 class BenchAWG {
 public:
   void begin(const AWGPins& p,const char* id){
-    wirePins=p;
+    wirePins=p;snprintf(diagDevice,sizeof diagDevice,"%s",id);
     fan.begin(p.fan);
     if(!registry.load(id))Serial.println("Registry persistence unavailable");
     wireRetry=millis()-2000;
@@ -69,11 +70,14 @@ public:
     if(wirePins.jfan>=0)earth.update();
     hx.update(standbyIdle());fan.update();zaf.update();if(zaf.pairPending())return;
     if(!maintenance&&!bootPending&&sheets.samplingEnabled()&&millis()-lastCloud>=60000){lastCloud=millis();cloudSample(false);}
+    if(diagPeriodic&&!diagStep&&millis()-lastDiag>=300000)diagStep=1;
+    if(diagStep){serviceDiag();return;}
     if(telemetry&&millis()-lastPrint>=SystemConfig::PRINT_INTERVAL_MS){lastPrint=millis();report();}
   }
 private:
   AWGPins wirePins{};bool wireReady=false,telemetry=true,fanArmed=false;
-  uint32_t wireRetry=0,lastPrint=0;
+  uint32_t wireRetry=0,lastPrint=0,lastDiag=0;
+  char diagDevice[12]{};uint8_t diagStep=0;bool diagPeriodic=false;
   SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;
   HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;GoogleSheetsService sheets;OtaPollService ota; OtaInstaller installer;
   SdService sd; bool sdBootEnabled=false;
@@ -196,7 +200,7 @@ private:
     Serial.printf("%s: ",name);if(r.fresh(6000))Serial.printf("%.3f",r.value);else Serial.print("UNAVAILABLE");
     Serial.printf(" | OK=%lu FAIL=%lu\n",(unsigned long)r.health.ok,(unsigned long)r.health.fail);
   }
-  void report(){
+  void sensorReport(){
     Serial.printf("\n--- AWG uptime=%lu ms ---\n",(unsigned long)millis());
     printReading("SHT_INLET_C",inlet.temperature);printReading("SHT_INLET_RH",inlet.humidity);
     printReading("SHT_OUTLET_C",outlet.temperature);printReading("SHT_OUTLET_RH",outlet.humidity);
@@ -212,12 +216,27 @@ private:
     if(!fan.available())Serial.println("PWM_FAN: DISABLED");
     else if(fan.active())Serial.printf("PWM_FAN: GPIO duty=%u%% (not measured speed)\n",fan.duty());
     else Serial.println("PWM_FAN: RELEASED (physical fan state unconfirmed)");
-    sd.status(sdBootEnabled);Serial.println("TIPPING BUCKET: DISABLED");
+    Serial.println("TIPPING BUCKET: DISABLED");
+  }
+  void report(){sensorReport();sd.status(sdBootEnabled);
     zaf.printStatus();
     network.printWifi();network.printTime();sheets.printStatus();otaStatus();
   }
+  void serviceDiag(){
+    switch(diagStep++){
+      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu RESET=%d UPTIME_MS=%lu\n",diagDevice,OTAConfig::VERSION,(unsigned long)OTAConfig::BUILD,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 2: sensorReport();break;
+      case 3: zaf.printStatus();hx.printStatus();break;
+      case 4: sd.status(sdBootEnabled);break;
+      case 5: sheets.printStatus();break;
+      case 6: network.printWifi();network.printTime();break;
+      case 7: otaStatus();break;
+      case 8: memoryStatus();break;
+      default: Serial.printf("SERIAL commands=%lu overflow=%lu max_loop_us=%lu\n===== SUELO DIAGNOSTICS END =====\n",(unsigned long)commandCount,(unsigned long)overflowCount,(unsigned long)maxLoop);diagStep=0;lastDiag=millis();break;
+    }
+  }
   void help(){Serial.println(
-    "Commands (newline): help, status, inventory, telemetry on/off\n"
+    "Commands (newline): help, status, diag [on/off], log quiet/normal/debug, inventory, telemetry on/off\n"
     "bind ROLE ROM, unbind ROLE, tare, cal GRAMS\n"
     "wifi status | reconnect | ssid VALUE | password VALUE | save | clear; time status | sync\n"
     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
@@ -261,10 +280,16 @@ private:
   }
   void command(){
     Serial.printf("CMD seq=%lu uptime_ms=%lu\n",(unsigned long)++commandCount,(unsigned long)millis());
-    if((maintenance||bootPending)&&strcmp(line,"ota status")&&strcmp(line,"memory")&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"serial stats")&&strcmp(line,"telemetry off")&&strcmp(line,"sd status")){Serial.println("OTA maintenance: command locked; physical disconnect if needed");return;}
+    if((maintenance||bootPending)&&strcmp(line,"ota status")&&strcmp(line,"memory")&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"serial stats")&&strcmp(line,"telemetry off")&&strcmp(line,"sd status")&&strcmp(line,"diag")){Serial.println("OTA maintenance: command locked; physical disconnect if needed");return;}
     if(failedMaintenance&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){Serial.println("OTA failure latch; inspect and acknowledge first");return;}
     if(!strcmp(line,"help"))help();
     else if(!strcmp(line,"status"))report();
+    else if(!strcmp(line,"diag")){if(!diagStep)diagStep=1;}
+    else if(!strcmp(line,"diag on")){diagPeriodic=true;if(!diagStep)diagStep=1;}
+    else if(!strcmp(line,"diag off")){diagPeriodic=false;}
+    else if(!strcmp(line,"log quiet")){serviceLogLevel().store(0);Serial.println("Service log QUIET");}
+    else if(!strcmp(line,"log normal")){serviceLogLevel().store(1);Serial.println("Service log NORMAL");}
+    else if(!strcmp(line,"log debug")){serviceLogLevel().store(2);Serial.println("Service log DEBUG");}
     else if(!strcmp(line,"telemetry on")){setTelemetry(true);}
     else if(!strcmp(line,"telemetry off")){setTelemetry(false);}
     else if(!strcmp(line,"memory"))memoryStatus();

@@ -6,6 +6,8 @@ class HttpsTransport {
 public:
   static bool begin();
   static bool tryAcquire();
+  static bool tryAcquireStorage();
+  static void storageWaiting(bool waiting);
   static void release();
   // Caller holds shared network lease for complete logical transaction.
   static int request(const char* url, const char* body, String& response, String& location, const char* roots=nullptr, size_t limit=159);

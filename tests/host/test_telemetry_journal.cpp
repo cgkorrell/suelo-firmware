@@ -21,7 +21,7 @@ int main(){
  JournalBatch batch{};assert(j.readBatch(batch)==0&&batch.count==0);
  // Offline, unsynchronized data; rotate when a valid date becomes available.
  assert(j.append(u)==0&&SD.exists(f1));size_t size=SD.files[f1].size();assert(j.append(u)==0&&SD.files[f1].size()==size);
- for(unsigned i=2;i<=8;++i)assert(j.append(row(i))==0);
+ staleNewAppendSize=true;for(unsigned i=2;i<=8;++i)assert(j.append(row(i))==0);staleNewAppendSize=false;
  assert(SD.exists(f2));assert(j.append(row(9,"2026-12-10T12:00:00Z",40004,"abcdef0123456789"))==0&&SD.exists(f3));
  // Read without acknowledgment; reset/service reinitialization must replay exact IDs and provenance.
  assert(j.readBatch(batch)==0&&batch.count==5&&batch.rows[0].timeQuality==0&&!strcmp(batch.rows[4].recordId,row(5).recordId));
@@ -39,5 +39,9 @@ int main(){
  assert(j.append(row(11,"2026-12-10T12:02:00Z",40004,"abcdef0123456789"))==0);auto& last=SD.files["/SUELO_AWG1_J1_000004.csv"];last[last.size()-3]^=1;assert(j.readBatch(batch)==TelemetryJournal::CORRUPT&&batch.count==0);
  // Both checkpoint files corrupted: recover from start, duplicate transmission is safer than skipping.
  SD.files[a][0]^=1;SD.files[b][0]^=1;assert(reboot.readBatch(batch)==0&&batch.before.generation==0&&batch.count==5);
+ // Legacy zero-byte segment is preserved, not a torn record. Reboot and rotate.
+ SD.files.clear();TelemetryJournal legacy;assert(legacy.begin("AWG1"));assert(legacy.append(row(1,""))==0);SD.files[f2]={};
+ staleNewAppendSize=true;assert(legacy.append(row(2))==0);staleNewAppendSize=false;
+ assert(SD.exists(f3)&&SD.files[f2].empty());assert(legacy.readBatch(batch)==0&&batch.count==2&&batch.partialTails==0);
  puts("PASS journal: CRC, round trip, 64-bit uptime, unknown UTC, day rotation, immutable IDs/provenance, retry, torn checkpoints, partial tails, corrupt row detection");
 }

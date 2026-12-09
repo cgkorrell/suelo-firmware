@@ -7,7 +7,7 @@
 #include "services/SdService.h"
 #undef private
 #include "services/HttpsTransport.h"
-namespace suelo {bool HttpsTransport::tryAcquire(){return true;}void HttpsTransport::release(){}}
+namespace suelo {bool HttpsTransport::tryAcquire(){return true;}bool HttpsTransport::tryAcquireStorage(){return true;}void HttpsTransport::storageWaiting(bool){}void HttpsTransport::release(){}}
 int main(){using suelo::SdService;SdService d,disabled;
  assert(!disabled.begin(-1,-1,-1,-1));assert(!disabled.request(SdService::MOUNT));
  assert(d.begin(4,14,13,17));assert(d.request(SdService::MOUNT));assert(!d.request(SdService::TEST));d.working.store(false);
