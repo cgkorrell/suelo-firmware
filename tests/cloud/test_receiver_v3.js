@@ -1,0 +1,32 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const key='a'.repeat(64),tables={};let props={SUELO_KEY:key};
+function table(name,header=[]){let data=header.length?[header.slice()]:[],cols=26,rows=1000;
+ return tables[name]={data,getMaxColumns:()=>cols,insertColumnsAfter:(_,n)=>cols+=n,getMaxRows:()=>rows,insertRowsAfter:(_,n)=>rows+=n,getLastRow:()=>data.length,setFrozenRows(){},getRange:(r,c,n,w)=>{if(typeof r==='string')return {setNumberFormat(){}};return {getValues:()=>Array.from({length:n},(_,i)=>Array.from({length:w},(_,j)=>data[r-1+i]?.[c-1+j]??'')),setValues:values=>{values.forEach((row,i)=>{data[r-1+i]??=[];row.forEach((v,j)=>data[r-1+i][c-1+j]=v);});},setFontWeight(){},createTextFinder:v=>({matchEntireCell(){return this},findNext(){return data.slice(r-1,r-1+n).some(row=>row[c-1]===v)?{}:null;}})}}};}
+const ss={getId:()=> 'test',getSheetByName:n=>tables[n]||null,insertSheet:n=>table(n)};
+const ctx=vm.createContext({PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k],setProperty:(k,v)=>props[k]=v})},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:()=>ss,flush(){}},ContentService:{MimeType:{TEXT:0},createTextOutput:s=>({setMimeType:()=>s})}});
+vm.runInContext(fs.readFileSync('cloud/Code.gs','utf8'),ctx);
+const v2headers=vm.runInContext('V2_HEADERS',ctx), headers=vm.runInContext('HEADERS',ctx);
+const row=(n,boot='0123456789abcdef',utc='2026-12-09T04:00:00Z',build=40003,quality=1)=>['AWG1-'+boot+'-'+n,utc,4294967296+n,...Array(23).fill(null),0,2,build===40003?'0.4.0-rc2':'0.4.0-rc2-test',build,quality];
+const prior=['AWG1-deadbeefdeadbeef-1','2026-12-07T04:00:00Z',1000,...Array(23).fill(''),'0.4.0-rc1',40001,'MANUAL','CURRENT'];
+table('AWG1',v2headers).data.push(prior.slice());table('AWG2',v2headers);
+ctx.setup();ctx.setup();assert.equal(tables.AWG1.data[0].length,35);assert.deepEqual(tables.AWG1.data[1],prior);
+function post(p){return ctx.doPost({postData:{contents:JSON.stringify(p)}})}
+const base={v:3,key,device:'AWG1'};
+const unknown=row(1,'0123456789abcdef','',40003,0),otherBuild=row(1,'fedcba9876543210','2026-12-09T04:01:00Z',40004,2);
+const ack='OK:'+otherBuild[0]+':2';
+assert.equal(post({...base,rows:[unknown,otherBuild]}),ack);
+assert.equal(tables.AWG1.data[2][1],'');assert.equal(tables.AWG1.data[2][2],4294967297);assert.equal(tables.AWG1.data[2][32],'UNSYNCED');assert.equal(tables.AWG1.data[2][34],'');
+assert.deepEqual(tables.AWG1.data[3].slice(26,33),['0.4.0-rc2-test',40004,'MANUAL','CURRENT','fedcba9876543210',1,'HOLDOVER']);
+assert.equal(post({...base,rows:[unknown,otherBuild]}),ack);assert.equal(tables.AWG1.data.length,4);
+// More than the former 100-row dedup window, including new sessions and replay.
+for(let n=2;n<132;n+=5){let rows=Array.from({length:5},(_,i)=>row(n+i));assert.equal(post({...base,rows}),'OK:'+rows[4][0]+':5');}
+const count=tables.AWG1.data.length;
+assert.equal(post({...base,rows:[unknown,otherBuild]}),ack);assert.equal(tables.AWG1.data.length,count);
+let newRow=row(132);assert.equal(post({...base,rows:[unknown,newRow]}),'OK:'+newRow[0]+':2');assert.equal(tables.AWG1.data.length,count+1);
+assert.equal(post({...base,rows:[newRow,newRow]}),'ERR:duplicate_in_batch');
+for(const [index,value] of [[1,''],[2,Number.MAX_SAFE_INTEGER+1],[28,'=formula'],[29,0],[30,9],[3,'=evil']]){let bad=row(200);bad[index]=value;assert.equal(post({...base,rows:[bad]}),'ERR:schema');}
+let invalid=row(200,'0123456789abcdef','',40003,1);assert.equal(post({...base,rows:[invalid]}),'ERR:schema');
+let legacy=row(201).slice(0,26);legacy[2]=1000;
+assert.equal(post({...base,v:1,rows:[legacy]}),'OK:'+legacy[0]+':1');
+assert.equal(post({...base,v:2,firmware:'0.4.0-rc1',build:40001,rows:[[...legacy.slice(0,1).map(x=>x.replace('-201','-202')),...legacy.slice(1),0,2]]}),'OK:AWG1-0123456789abcdef-202:1');
+console.log('PASS v3: v2 migration, original row preservation, unknown UTC, mixed firmware builds, 64-bit uptime, >100-row lost-ACK replay, partial overlap, validation, v1/v2 compatibility');

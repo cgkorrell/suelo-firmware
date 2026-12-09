@@ -1,0 +1,43 @@
+#include <Arduino.h>
+#include <SD.h>
+#include <cassert>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include "services/TelemetryJournal.h"
+using namespace suelo;
+static CloudSample row(unsigned seq,const char* utc="2026-12-09T12:00:00Z",uint32_t build=40003,const char* boot="0123456789abcdef"){
+ CloudSample r{};snprintf(r.recordId,sizeof r.recordId,"AWG1-%s-%u",boot,seq);strcpy(r.utc,utc);strcpy(r.firmware,build==40003?"0.4.0-rc2":"0.4.0-rc2-test");r.build=build;r.uptime=uint64_t(seq)*60000+4294967296ULL;r.timeQuality=*utc?1:0;r.systemState=0;r.otaState=2;for(auto& v:r.values)v=NAN;r.values[0]=23.123456f;r.values[11]=-165128;return r;
+}
+static const char* f1="/SUELO_AWG1_J1_000001.csv",*f2="/SUELO_AWG1_J1_000002.csv",*f3="/SUELO_AWG1_J1_000003.csv",*a="/SUELO_AWG1_J1_ACK_A.dat",*b="/SUELO_AWG1_J1_ACK_B.dat";
+int main(){
+ SD.mounted=true;TelemetryJournal j;assert(j.begin("AWG1"));assert(!j.begin("AWG/evil"));
+ assert(TelemetryJournal::crc32("123456789",9)==0xcbf43926U);
+ char line[TelemetryJournal::MAX_LINE];auto r=row(1);size_t len=TelemetryJournal::encode(r,line,sizeof line);assert(len>0);CloudSample parsed{};assert(TelemetryJournal::decode(line,parsed));assert(!strcmp(parsed.recordId,r.recordId)&&parsed.uptime==r.uptime&&parsed.values[0]==r.values[0]&&std::isnan(parsed.values[1])&&parsed.values[11]==-165128);
+ len=TelemetryJournal::encode(r,line,sizeof line);line[6]^=1;assert(!TelemetryJournal::decode(line,parsed));assert(!TelemetryJournal::encode(r,line,8));
+ auto u=row(1,"");assert(TelemetryJournal::encode(u,line,sizeof line)&&TelemetryJournal::decode(line,parsed)&&parsed.timeQuality==0&&parsed.utc[0]==0);
+ auto extreme=row(2);for(auto& v:extreme.values)v=-std::numeric_limits<float>::max();assert(TelemetryJournal::encode(extreme,line,sizeof line)&&TelemetryJournal::decode(line,parsed)&&parsed.values[0]==extreme.values[0]);
+ auto bad=row(1);strcpy(bad.recordId,"AWG2-0123456789abcdef-1");assert(j.append(bad)==TelemetryJournal::BAD_ID);
+ JournalBatch batch{};assert(j.readBatch(batch)==0&&batch.count==0);
+ // Offline, unsynchronized data; rotate when a valid date becomes available.
+ assert(j.append(u)==0&&SD.exists(f1));size_t size=SD.files[f1].size();assert(j.append(u)==0&&SD.files[f1].size()==size);
+ for(unsigned i=2;i<=8;++i)assert(j.append(row(i))==0);
+ assert(SD.exists(f2));assert(j.append(row(9,"2026-12-10T12:00:00Z",40004,"abcdef0123456789"))==0&&SD.exists(f3));
+ // Read without acknowledgment; reset/service reinitialization must replay exact IDs and provenance.
+ assert(j.readBatch(batch)==0&&batch.count==5&&batch.rows[0].timeQuality==0&&!strcmp(batch.rows[4].recordId,row(5).recordId));
+ JournalBatch replay{};TelemetryJournal reboot;assert(reboot.begin("AWG1"));assert(reboot.readBatch(replay)==0&&replay.count==5&&!strcmp(replay.after.recordId,batch.after.recordId));
+ assert(j.acknowledge(batch)==0&&SD.exists(a));assert(j.acknowledge(batch)==0);
+ assert(reboot.readBatch(replay)==0&&replay.count==4&&replay.rows[3].build==40004&&!strcmp(replay.rows[3].firmware,"0.4.0-rc2-test"));
+ auto savedA=SD.files[a];shortWrite=true;assert(reboot.acknowledge(replay)!=0);shortWrite=false;assert(SD.files[a]==savedA);
+ JournalBatch again{};assert(j.readBatch(again)==0&&again.count==4&&!strcmp(again.after.recordId,replay.after.recordId));assert(j.acknowledge(again)==0&&SD.exists(b));assert(j.readBatch(batch)==0&&batch.count==0);
+ // Torn checkpoint -> older valid slot; no skipped rows.
+ SD.files[b][0]^=1;assert(reboot.readBatch(batch)==0&&batch.count==4&&batch.before.generation==1);assert(reboot.acknowledge(batch)==0);assert(j.readBatch(batch)==0&&batch.count==0);
+ // Partial write tail is retained and a new segment opened; reader reports it explicitly.
+ SD.files[f3].insert(SD.files[f3].end(),{'t','o','r','n'});assert(j.append(row(10,"2026-12-10T12:01:00Z",40004,"abcdef0123456789"))==0);assert(j.readBatch(batch)==0&&batch.count==1&&batch.partialTails==1&&batch.rows[0].build==40004);assert(j.acknowledge(batch)==0);
+ assert(j.readBatch(batch)==0&&batch.count==0);
+ // Completed corrupt row must stop cursor rather than silently advancing.
+ assert(j.append(row(11,"2026-12-10T12:02:00Z",40004,"abcdef0123456789"))==0);auto& last=SD.files["/SUELO_AWG1_J1_000004.csv"];last[last.size()-3]^=1;assert(j.readBatch(batch)==TelemetryJournal::CORRUPT&&batch.count==0);
+ // Both checkpoint files corrupted: recover from start, duplicate transmission is safer than skipping.
+ SD.files[a][0]^=1;SD.files[b][0]^=1;assert(reboot.readBatch(batch)==0&&batch.before.generation==0&&batch.count==5);
+ puts("PASS journal: CRC, round trip, 64-bit uptime, unknown UTC, day rotation, immutable IDs/provenance, retry, torn checkpoints, partial tails, corrupt row detection");
+}

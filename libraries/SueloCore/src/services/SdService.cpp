@@ -15,18 +15,27 @@ bool SdService::begin(int cs,int clk,int mosi,int miso){
  return xTaskCreatePinnedToCore(entry,"suelo-sd",6144,this,tskIDLE_PRIORITY,&task,0)==pdPASS;
 }
 bool SdService::request(Job job){
- if(!task)return false;
+ if(!task||job==JOURNAL)return false;
  bool expected=false;if(!working.compare_exchange_strong(expected,true))return false;
  if(xTaskNotify(task,uint32_t(job),eSetValueWithOverwrite)!=pdPASS){working.store(false);return false;}
  return true;
+}
+int SdService::transact(int (*op)(void*),void* context){
+ if(!task||!op)return -21;
+ bool expected=false;if(!working.compare_exchange_strong(expected,true))return -10;
+ journalOperation=op;journalContext=context;journalComplete.store(false);
+ if(xTaskNotify(task,uint32_t(JOURNAL),eSetValueWithOverwrite)!=pdPASS){working.store(false);return -10;}
+ // Context belongs to the waiting worker; do not return early while it is in use.
+ while(!journalComplete.load())vTaskDelay(pdMS_TO_TICKS(10));
+ return journalResult.load();
 }
 void SdService::entry(void* arg){static_cast<SdService*>(arg)->run();}
 // Caller owns the shared lease. No mounted filesystem survives a job.
 int SdService::execute(Job job){
  if(job==UNMOUNT)return unmount();
- if(job!=MOUNT&&job!=INFO&&job!=TEST&&job!=FILES)return -11;
+ if(job!=MOUNT&&job!=INFO&&job!=TEST&&job!=FILES&&job!=JOURNAL)return -11;
  int rc=mount();
- if(!rc){switch(job){case TEST:rc=test();break;case FILES:rc=files();break;default:break;}}
+ if(!rc){switch(job){case TEST:rc=test();break;case FILES:rc=files();break;case JOURNAL:rc=journalOperation?journalOperation(journalContext):-11;break;default:break;}}
  unmount();return rc;
 }
 void SdService::run(){
@@ -50,6 +59,7 @@ void SdService::run(){
   stackFree.store(uxTaskGetStackHighWaterMark(nullptr));
   uint32_t ms=millis()-start;elapsed.store(ms);if(ms>maxElapsed.load())maxElapsed.store(ms);result.store(rc);++jobs;if(rc)++errors;
   Serial.printf("SD_JOB job=%lu result=%d elapsed_ms=%lu heap_before=%lu heap_after=%lu\n",(unsigned long)job,rc,(unsigned long)ms,(unsigned long)heapBefore.load(),(unsigned long)heapAfter.load());
+  if(job==JOURNAL){journalResult.store(rc);journalOperation=nullptr;journalContext=nullptr;journalComplete.store(true);}
   working.store(false);vTaskDelay(1);
  }
 }

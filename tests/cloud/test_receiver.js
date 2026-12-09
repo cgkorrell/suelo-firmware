@@ -2,7 +2,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const key='a'.repeat(64),data=[];let writes=0;
 const props={getProperty:k=>k==='SUELO_KEY'?key:'test'};
-const sheet={getLastRow:()=>data.length+1,getMaxRows:()=>1000,getRange:(r,c,n,w)=>({getValues:()=>r===1?[headers]:data.slice(r-2,r-2+n).map(x=>x.slice(c-1,c-1+w)),setValues:rows=>{data.push(...rows);writes++;}})};
+const sheet={getLastRow:()=>data.length+1,getMaxRows:()=>1000,getRange:(r,c,n,w)=>({getValues:()=>r===1?[headers]:data.slice(r-2,r-2+n).map(x=>x.slice(c-1,c-1+w)),setValues:rows=>{data.push(...rows);writes++;},createTextFinder:v=>({matchEntireCell(){return this},findNext(){return data.slice(r-2,r-2+n).some(row=>row[c-1]===v)?{}:null;}})})};
 const ctx=vm.createContext({PropertiesService:{getScriptProperties:()=>props},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},SpreadsheetApp:{openById:()=>({getSheetByName:()=>sheet}),flush(){}},ContentService:{MimeType:{TEXT:0},createTextOutput:s=>({setMimeType:()=>s})}});
 vm.runInContext(fs.readFileSync('cloud/Code.gs','utf8'),ctx);const headers=vm.runInContext('HEADERS',ctx);
 const row=n=>['AWG1-0123456789abcdef-'+n,'2026-12-07T04:00:00Z',1000,...Array(23).fill(null)];

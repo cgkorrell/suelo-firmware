@@ -8,11 +8,11 @@ vm.runInContext(fs.readFileSync('cloud/Code.gs','utf8'),ctx);
 const old=vm.runInContext('LEGACY_HEADERS',ctx), headers=vm.runInContext('HEADERS',ctx);
 const row=n=>['AWG1-0123456789abcdef-'+n,'2026-12-07T04:00:00Z',1000,...Array(23).fill(null)];
 const original=row(1).map(x=>x===null?'':x);table('AWG1',old).data.push(original.slice());table('AWG2',old);
-ctx.setup();ctx.setup();assert.equal(tables.AWG1.data[0].length,30);assert.deepEqual(tables.AWG1.data[1],original);assert.equal(tables.Events.data.length,1);
+ctx.setup();ctx.setup();assert.equal(tables.AWG1.data[0].length,35);assert.deepEqual(tables.AWG1.data[1],original);assert.equal(tables.Events.data.length,1);
 function post(p){return ctx.doPost({postData:{contents:JSON.stringify(p)}})}
 const base={v:2,key,device:'AWG1',firmware:'0.3.0-rc4c',build:30410};
-assert.equal(post({...base,rows:[[...row(2),0,2]]}),'OK:AWG1-0123456789abcdef-2:1');assert.deepEqual(tables.AWG1.data[2].slice(26),['0.3.0-rc4c',30410,'MANUAL','CURRENT']);
-assert.equal(post({...base,v:1,rows:[row(3)]}),'OK:AWG1-0123456789abcdef-3:1');assert.deepEqual(tables.AWG1.data[3].slice(26),['','','','']);
+assert.equal(post({...base,rows:[[...row(2),0,2]]}),'OK:AWG1-0123456789abcdef-2:1');assert.deepEqual(tables.AWG1.data[2].slice(26,30),['0.3.0-rc4c',30410,'MANUAL','CURRENT']);
+assert.equal(post({...base,v:1,rows:[row(3)]}),'OK:AWG1-0123456789abcdef-3:1');assert.deepEqual(tables.AWG1.data[3].slice(26,30),['','','','']);
 assert.equal(post({...base,firmware:'=evil',rows:[[...row(4),0,2]]}),'ERR:schema');
 assert.equal(post({...base,rows:[[...row(4),99,2]]}),'ERR:schema');
 const event=['AWG1-ota-1234abcd-30411','2026-12-07T04:00:00Z','2026-12-07T04:01:00Z',30410,30411,1,0];

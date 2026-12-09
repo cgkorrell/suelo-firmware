@@ -7,12 +7,15 @@ namespace suelo {
 // Single filesystem owner. Only the controller submits jobs; no SD calls on CPU1.
 class SdService {
 public:
- enum Job : uint32_t { MOUNT=1, UNMOUNT, INFO, TEST, FILES, STRESS };
+ enum Job : uint32_t { MOUNT=1, UNMOUNT, INFO, TEST, FILES, STRESS, JOURNAL };
  bool begin(int cs,int clk,int mosi,int miso);
  bool available() const {return task!=nullptr;}
  bool busy() const {return working.load();}
  bool mounted() const {return mountedFlag.load();}
  bool request(Job job);
+ // Synchronous only for the background cloud worker; callback executes on SD worker.
+ // -10 means busy/lease contention, not a media error.
+ int transact(int (*operation)(void*),void* context);
  void status(bool bootEnabled) const;
 private:
  int csPin=-1,clkPin=-1,mosiPin=-1,misoPin=-1;
@@ -22,6 +25,8 @@ private:
  std::atomic<int> result{0};
  static void entry(void* arg);void run();
  int execute(Job job);
+ int (*journalOperation)(void*)=nullptr; void* journalContext=nullptr;
+ std::atomic<int> journalResult{0};std::atomic<bool> journalComplete{false};
  std::atomic<uint32_t> mounts{0},unmounts{0},stressPassed{0},stackFree{0};
  int mount();int unmount();int info();int test();int files();
 };
