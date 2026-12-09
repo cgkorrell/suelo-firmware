@@ -20,6 +20,7 @@
 #include "../services/ConnectivityService.h"
 #include "../services/GoogleSheetsService.h"
 #include "../services/HttpsTransport.h"
+#include "../services/SdService.h"
 #include "../services/OtaPollService.h"
 #include "../config/OTAConfig.h"
 namespace suelo {
@@ -41,6 +42,8 @@ public:
     if(!sheets.begin(id,network))Serial.println("Sheets initialization failed");
     if(!ota.begin(id,network))Serial.println("OTA polling initialization failed");
     installerReady=installer.begin(); restoreOta(id);
+    restoreServicePreferences();
+    if(p.sdCs>=0){if(!sd.begin(p.sdCs,p.sdClk,p.sdMosi,p.sdMiso))Serial.println("SD worker unavailable");else if(sdBootEnabled)sd.request(SdService::MOUNT);}
     Serial.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
     Serial.printf("SUELO %s | %s | MANUAL BENCH QUALIFICATION\n",id,OTAConfig::VERSION);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
@@ -72,12 +75,27 @@ private:
   uint32_t wireRetry=0,lastPrint=0;
   SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;
   HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;GoogleSheetsService sheets;OtaPollService ota; OtaInstaller installer;
+  SdService sd; bool sdBootEnabled=false;
   bool installerReady=false,maintenance=false,requested=false,wasOn=false,wasSheets=false,failedMaintenance=false;
   uint32_t maintenanceStart=0; OtaManifest updateCandidate{}; char otaNs[16]{};
   struct OtaJournal {uint32_t magic,build;uint8_t fanActive,duty,sheetsOn,phase;};
   OtaJournal journal{};
   CloudOtaEvent event{};bool autoInstall=false,bootPending=false,eventQueued=false,eventStorageFault=false;
   uint32_t bootStart=0,lastAuto=0;
+  bool savePreference(const char* key,bool value){Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBool(key,value)==1;p.end();return ok;}
+  void restoreServicePreferences(){
+    sdBootEnabled=wirePins.sdCs>=0;Preferences p;
+    if(p.begin(otaNs,true)){sdBootEnabled=sdBootEnabled&&p.getBool("sdboot",true);if(p.isKey("sheetson")){if(p.getBool("sheetson",false)){if(sheets.enable())lastCloud=millis()-60000;}else sheets.disable();}p.end();}
+  }
+  void sdCommand(const char* c){
+    if(!strcmp(c,"status")){sd.status(sdBootEnabled);return;}
+    if(!sd.available()){Serial.println("SD unavailable: pin map disabled or worker failed");return;}
+    if(sd.busy()){Serial.println("SD busy; retry after job completes");return;}
+    if(!strcmp(c,"on")||!strcmp(c,"off")){bool on=!strcmp(c,"on");if(!savePreference("sdboot",on)){Serial.println("SD preference save failed");return;}sdBootEnabled=on;Serial.printf("SD boot mount %s (persistent)\n",on?"ON":"OFF");Serial.println(sd.request(on?SdService::MOUNT:SdService::UNMOUNT)?"SD job queued":"SD job rejected");return;}
+    SdService::Job job;
+    if(!strcmp(c,"mount"))job=SdService::MOUNT;else if(!strcmp(c,"unmount"))job=SdService::UNMOUNT;else if(!strcmp(c,"info"))job=SdService::INFO;else if(!strcmp(c,"test"))job=SdService::TEST;else if(!strcmp(c,"files"))job=SdService::FILES;else{Serial.println("Unknown SD command");return;}
+    Serial.println(sd.request(job)?"SD job queued":"SD job rejected");
+  }
   bool persistEvent(){Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBytes("event",&event,sizeof event)==sizeof event;p.end();return ok;}
   void setTelemetry(bool enabled){
     if(maintenance||bootPending){telemetry=enabled;Serial.println("Telemetry changed for this boot only; OTA in progress, preference not saved");return;}
@@ -95,7 +113,7 @@ private:
   void serviceAuto(){if(millis()-lastAuto<OTAConfig::AUTO_CHECK_MS)return;lastAuto=millis();
     OtaManifest m;bool newer=ota.newer(m);auto z=zaf.getStatus();
     OtaAutoInputs in{autoInstall,ota.enabled(),installerReady&&installer.state()==OtaInstaller::IDLE,network.connected(),network.clockSynced(),maintenance,bootPending,failedMaintenance,eventStorageFault,bool(event.token&&sheets.configured()),newer,z.valid,z.powerKnown,zaf.isBusy(),hx.busy(),z.powerOn,z.inhibited,zaf.isArmed()};
-    if(canAutoInstall(in))startOta();}
+    if(!sd.busy()&&canAutoInstall(in))startOta();}
 
   uint8_t systemCode()const{return maintenance?1:failedMaintenance?2:bootPending?3:0;}
   const char* systemName()const{return maintenance?"OTA_MAINTENANCE":failedMaintenance?"OTA_FAILED":bootPending?"OTA_BOOT_VALIDATION":"MANUAL";}
@@ -119,7 +137,7 @@ private:
   bool safeOta(){auto st=zaf.getStatus();return st.valid&&st.powerKnown&&!st.relayReported&&!zaf.isBusy()&&(!st.powerOn||st.inhibited);}
   void failOta(const char* why){installer.permit(false);maintenance=false;failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(2,installer.lastError()?installer.lastError():-230);ota.enable(true);if(wasSheets)sheets.enable();Serial.printf("OTA_EVENT OTA_FAILED %s; compressor not released\n",why);}
   void startOta(){
-    auto st=zaf.getStatus();if(!installerReady||maintenance||bootPending||failedMaintenance||eventStorageFault||(event.token&&sheets.configured())||hx.busy()||installer.state()!=OtaInstaller::IDLE||!st.valid||!st.powerKnown||zaf.isBusy()||!ota.newer(updateCandidate)){Serial.println("OTA rejected: need fresh newer manifest, idle ZAF/HX, known power, no fault/boot latch or pending event");return;}
+    auto st=zaf.getStatus();if(sd.busy()){Serial.println("OTA rejected: SD job active");return;}if(!installerReady||maintenance||bootPending||failedMaintenance||eventStorageFault||(event.token&&sheets.configured())||hx.busy()||installer.state()!=OtaInstaller::IDLE||!st.valid||!st.powerKnown||zaf.isBusy()||!ota.newer(updateCandidate)){Serial.println("OTA rejected: need fresh newer manifest, idle ZAF/HX, known power, no fault/boot latch or pending event");return;}
     installer.permit(false);wasOn=st.powerOn;wasSheets=sheets.enabled();maintenance=true;requested=false;inhibitRequested=false;maintenanceStart=millis();ota.enable(false);sheets.disable();
     journal={0x4f544101,updateCandidate.build,uint8_t(fan.active()),uint8_t(fan.duty()),uint8_t(wasSheets),0};
     if(!beginEvent(OTAConfig::BUILD,updateCandidate.build)){eventStorageFault=true;failOta("event journal unavailable");return;}
@@ -190,7 +208,7 @@ private:
     if(!fan.available())Serial.println("PWM_FAN: DISABLED");
     else if(fan.active())Serial.printf("PWM_FAN: GPIO duty=%u%% (not measured speed)\n",fan.duty());
     else Serial.println("PWM_FAN: RELEASED (physical fan state unconfirmed)");
-    Serial.println("SD: DISABLED | TIPPING BUCKET: DISABLED");
+    sd.status(sdBootEnabled);Serial.println("TIPPING BUCKET: DISABLED");
     zaf.printStatus();
     network.printWifi();network.printTime();sheets.printStatus();otaStatus();
   }
@@ -201,6 +219,7 @@ private:
     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
     "sheets status | url VALUE | key VALUE | save | on | off | test\n"
     "ota status | check | on | off | update | acknowledge | auto on/off | event clear\n"
+    "sd status | info | mount | unmount | test | files | on | off\n"
     "hx status | hx clear; tare/cal require confirmed standby; memory; version\n"
     "zaf arm | disarm | status | stats | raw on | raw off\n"
     "zaf power on | off | toggle\n"
@@ -237,7 +256,7 @@ private:
   }
   void command(){
     Serial.printf("CMD seq=%lu uptime_ms=%lu\n",(unsigned long)++commandCount,(unsigned long)millis());
-    if((maintenance||bootPending)&&strcmp(line,"ota status")&&strcmp(line,"memory")&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"serial stats")&&strcmp(line,"telemetry off")){Serial.println("OTA maintenance: command locked; physical disconnect if needed");return;}
+    if((maintenance||bootPending)&&strcmp(line,"ota status")&&strcmp(line,"memory")&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"serial stats")&&strcmp(line,"telemetry off")&&strcmp(line,"sd status")){Serial.println("OTA maintenance: command locked; physical disconnect if needed");return;}
     if(failedMaintenance&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){Serial.println("OTA failure latch; inspect and acknowledge first");return;}
     if(!strcmp(line,"help"))help();
     else if(!strcmp(line,"status"))report();
@@ -258,8 +277,8 @@ private:
     else if(!strncmp(line,"sheets url ",11))Serial.println(sheets.stageUrl(line+11)?"Sheets URL staged":"Sheets URL rejected");
     else if(!strncmp(line,"sheets key ",11))Serial.println(sheets.stageKey(line+11)?"Sheets key staged":"Sheets key rejected");
     else if(!strcmp(line,"sheets save"))Serial.println(standbyIdle()&&!hx.busy()&&!sheets.enabled()&&sheets.save()?"Sheets saved; reset to apply":"Rejected: standby, Sheets off, valid configuration required");
-    else if(!strcmp(line,"sheets on")){if(sheets.enable()){lastCloud=millis()-60000;Serial.println("Sheets ON");}else Serial.println("Sheets not configured or reset required");}
-    else if(!strcmp(line,"sheets off")){sheets.disable();Serial.println("Sheets OFF; queued rows retained in RAM; in-flight request may finish");}
+    else if(!strcmp(line,"sheets on")){if(sheets.enable()){lastCloud=millis()-60000;Serial.println(savePreference("sheetson",true)?"Sheets ON (persistent)":"Sheets ON (RAM only: NVS save failed)");}else Serial.println("Sheets not configured or reset required");}
+    else if(!strcmp(line,"sheets off")){sheets.disable();Serial.println(savePreference("sheetson",false)?"Sheets OFF (persistent); queued rows retained in RAM; in-flight request may finish":"Sheets OFF (RAM only: NVS save failed)");}
     else if(!strcmp(line,"sheets test"))Serial.println(cloudSample(true)?"Sheets test queued":"Sheets test rejected: check config, time, queue");
     else if(!strcmp(line,"hx status"))hx.printStatus();
     else if(!strcmp(line,"hx clear"))Serial.println(standbyIdle()&&hx.clear()?"HX saved calibration cleared":"Rejected: need standby, idle HX, and NVS");
@@ -289,7 +308,7 @@ private:
     else if(!strcmp(line,"inventory")){Serial.println("JTMP:");tmp.printInventory(Serial);if(wirePins.jfan>=0){Serial.println("JFAN:");earth.printInventory(Serial);}else Serial.println("JFAN: DISABLED");}
     else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))Serial.println(standbyIdle()&&hx.tare()?"Tare started":"Rejected: confirmed standby and idle HX required");
     else if(!strncmp(line,"cal ",4)){char* end;float g=strtof(line+4,&end);Serial.println(end!=line+4&&*end==0&&standbyIdle()&&hx.calibrate(g)?"Calibration started":"Rejected");}
-    else if(!strcmp(line,"sd test"))Serial.println("SD DISABLED: reader not installed");
+    else if(!strncmp(line,"sd ",3))sdCommand(line+3);
     else if(!strncmp(line,"bind ",5)){
       char role[32],romText[32],extra;uint8_t rom[8];int i=-1;
       if(sscanf(line+5,"%31s %31s %c",role,romText,&extra)==2&&(i=parseRole(role))>=0&&(i<3||wirePins.jfan>=0)&&parseROM(romText,rom)&&(i<3?tmp:earth).observed(rom)&&registry.assign(Role(i),i<3?Bus::JTMP:Bus::JFAN,rom))Serial.println("Saved; applies on next scan");else Serial.println("Rejected: verify role, ROM, bus, inventory and uniqueness");
