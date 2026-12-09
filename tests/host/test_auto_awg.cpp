@@ -2,9 +2,9 @@
 #include <cassert>
 #include <cstdio>
 using P=suelo::AutoAWGPolicy;
-P::Input safe(){P::Input i;i.valid=i.power=i.inhibited=i.armed=i.sensors=true;i.fan=2;i.mode=16;i.air=12;i.rh=65;i.evap=8;i.hot=40;return i;}
+P::Input safe(){P::Input i;i.valid=i.power=i.inhibited=i.armed=i.sensors=i.permission=true;i.fan=2;i.mode=16;i.air=12;i.rh=65;i.evap=8;i.hot=40;return i;}
 // Simulated confirmed actuator responses; real asynchronous ACK handling is in driver.
-P::Output step(P& p,P::Input& i,uint32_t t){auto a=p.tick(t,i);switch(a.action){case P::INHIBIT:i.inhibited=true;i.relay=false;i.permission=false;break;case P::RELEASE:i.inhibited=false;i.permission=true;i.relay=true;break;case P::CONTINUOUS:i.mode=16;break;case P::SET_FAN:i.fan=a.fan;break;case P::MUTE:break;default:break;}return a;}
+P::Output step(P& p,P::Input& i,uint32_t t){auto a=p.tick(t,i);switch(a.action){case P::INHIBIT:i.inhibited=true;i.relay=false;i.permission=true;break;case P::RELEASE:i.inhibited=false;i.permission=true;i.relay=true;break;case P::CONTINUOUS:i.mode=16;break;case P::SET_FAN:i.fan=a.fan;break;case P::MUTE:break;default:break;}return a;}
 void start(P& p,P::Input& i,uint32_t t=0){assert(p.begin(t,i));assert(step(p,i,t).action!=P::RELEASE);assert(p.state==P::WAIT);assert(step(p,i,t+199999).action!=P::RELEASE);assert(step(p,i,t+200000).action==P::RELEASE);assert(p.state==P::STARTING);step(p,i,t+201000);assert(p.state==P::RUN);}
 int main(){
   {P p;auto i=safe();assert(p.cfg.valid());i.inhibited=false;assert(!p.begin(0,i));i.inhibited=true;i.relay=true;assert(!p.begin(0,i));i.relay=false;i.sensors=false;assert(!p.begin(0,i));}
@@ -21,5 +21,8 @@ int main(){
   {P p;auto i=safe();i.fan=0;assert(p.begin(0,i));for(unsigned t=0;t<=15000;t+=1000)step(p,i,t);assert(i.fan==1);for(unsigned t=16000;t<=30000;t+=1000)step(p,i,t);assert(i.fan==2);i.air=19;for(unsigned t=31000;t<=45000;t+=1000)step(p,i,t);assert(i.fan==1);for(unsigned t=46000;t<=60000;t+=1000)step(p,i,t);assert(i.fan==0);}
   {P p;auto i=safe();i.mode=2;assert(p.begin(0,i));assert(step(p,i,0).action==P::CONTINUOUS);assert(i.mode==16);}
   {P p;auto i=safe();start(p,i,UINT32_MAX-100000);assert(p.state==P::RUN);}
+  {P p;auto i=safe();i.mode=1;i.fan=0;i.lockout=true;i.permission=false;assert(p.begin(0,i));for(uint32_t t=0;t<200000;t+=1000)assert(step(p,i,t).action==P::NOTHING);assert(p.state==P::WAIT);i.lockout=false;assert(step(p,i,200000).action==P::CONTINUOUS);assert(step(p,i,201000).action==P::SET_FAN);assert(step(p,i,202000).action==P::NOTHING);i.permission=true;assert(step(p,i,203000).action==P::RELEASE);}
+  {P p;auto i=safe();assert(p.begin(0,i));p.trip(P::MODE,100);i.fan=0;i.lockout=true;assert(p.tick(200,i).action==P::NOTHING);i.lockout=false;assert(p.tick(300,i).action==P::SET_FAN);i.fan=2;assert(p.leaveFault(i,400));assert(p.entered==400&&!p.humidityDemand());}
+  {P p;auto i=safe();assert(p.begin(0,i));p.trip(P::MODE,100);i.fan=0;i.armed=false;assert(!p.mayRearmFaultFan(4099,i,0));assert(!p.mayRearmFaultFan(4100,i,1000));assert(p.mayRearmFaultFan(4100,i,999));i.lockout=true;assert(!p.mayRearmFaultFan(4100,i,0));i.lockout=false;i.relay=true;assert(!p.mayRearmFaultFan(4100,i,0));i.relay=false;i.inhibited=false;assert(!p.mayRearmFaultFan(4100,i,0));i.inhibited=true;i.valid=false;assert(!p.mayRearmFaultFan(4100,i,0));i.valid=true;i.busy=true;assert(!p.mayRearmFaultFan(4100,i,0));i.busy=false;i.armed=true;assert(p.tick(4100,i).action==P::SET_FAN);i.fan=2;assert(p.tick(5000,i).action==P::NOTHING);assert(p.state==P::FAULT);}
   std::puts("PASS: auto enable gating, humidity hysteresis, lockout/dwell, strict frost/time, continuity, thaw/dwell, defrost timeout, thermal/sensor/link faults, stop, fan hysteresis, mode, uptime wrap");
 }

@@ -29,7 +29,10 @@ public:
   static const char* reason(Fault f){switch(f){case SENSOR:return "SENSOR";case HOT:return "HOT";case LINK:return "LINK";case COMMAND:return "COMMAND";case POWER:return "POWER";case DEFROST_TIMEOUT:return "DEFROST_TIMEOUT";case START_TIMEOUT:return "START_TIMEOUT";case INHIBIT_TIMEOUT:return "INHIBIT_TIMEOUT";case FAN:return "FAN";case MODE:return "MODE";default:return "NONE";}}
   bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;demand=false;sampleIndex=0;offSince=now;desiredFan=i.fan;sampleCount=0;sampleAt=now-5000;decisionAt=now;fanAt=now;transition(WAIT,now);return true;}
   void stop(uint32_t now){if(owned()&&state!=FAULT)transition(STOPPING,now);}
-  bool leaveFault(const Input& i){if(state!=FAULT||muted||!i.valid||i.busy||i.relay||(i.power&&!i.inhibited))return false;state=MANUAL;fault=NONE;return true;}
+  bool leaveFault(const Input& i,uint32_t now=0){if(state!=FAULT||muted||!i.valid||i.busy||i.relay||(i.power&&!i.inhibited))return false;transition(MANUAL,now);fault=NONE;demand=false;return true;}
+  bool mayRearmFaultFan(uint32_t now,const Input& i,uint32_t statusAgeMs)const{
+    return state==FAULT&&!muted&&i.valid&&i.power&&i.inhibited&&!i.relay&&!i.armed&&!i.busy&&!i.lockout&&i.fan>=0&&i.fan<2&&now-entered>=4000&&statusAgeMs<1000;
+  }
   void trip(Fault f,uint32_t now){if(state!=FAULT){fault=f;desiredFan=2;transition(FAULT,now);}}
   Output tick(uint32_t now,const Input& i){
     if(!owned())return {};
@@ -38,7 +41,7 @@ public:
     if(!i.power&&state!=FAULT)trip(POWER,now);
     if(!i.sensors&&state!=FAULT)trip(SENSOR,now);
     if(i.sensors&&i.hot>=cfg.hotC)trip(HOT,now);
-    if(state==FAULT){desiredFan=2;if(muted)return {MUTE,2};if(i.busy)return {};if(!i.power)return {};if(!i.armed){if(i.inhibited&&!i.relay)return {};muted=true;return {MUTE,2};}if(!i.inhibited||i.relay){if(now-entered>=15000){muted=true;return {MUTE,2};}return {INHIBIT,2};}return i.fan<0||i.fan==2?Output{}:Output{SET_FAN,2};}
+    if(state==FAULT){desiredFan=2;if(muted)return {MUTE,2};if(i.busy)return {};if(!i.power)return {};if(!i.armed){if(i.inhibited&&!i.relay)return {};muted=true;return {MUTE,2};}if(!i.inhibited||i.relay){if(now-entered>=15000){muted=true;return {MUTE,2};}return {INHIBIT,2};}return i.lockout||i.fan<0||i.fan==2?Output{}:Output{SET_FAN,2};}
     if(state==STOPPING){if(!i.relay&&i.inhibited&&!i.busy){transition(MANUAL,now);return {};}if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {NOTHING,2};}return i.busy?Output{}:Output{INHIBIT,2};}
     if(i.rh>=cfg.startRH)demand=true;else if(i.rh<=cfg.stopRH)demand=false;
     if(i.relay)offSince=now;
@@ -62,12 +65,12 @@ public:
     if(state==WAIT){
       if(i.relay||!i.inhibited){offConfirmed=false;if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {};}return i.busy?Output{}:Output{INHIBIT,desiredFan};}
       if(!offConfirmed){offConfirmed=true;offSince=now;}
-      if(i.busy)return {};
-      if(i.mode!=16){if(now-entered>=30000){trip(MODE,now);return {};}return {CONTINUOUS,desiredFan};}
+      if(i.busy||i.lockout)return {}; // Do not configure native UI during compressor lockout.
+      if(i.mode!=16)return {CONTINUOUS,desiredFan};
       if(i.fan<0){trip(FAN,now);return {};}
       if(i.fan!=desiredFan)return {SET_FAN,desiredFan};
       // No release until off dwell and factory lockout clear.
-      if(demand&&!i.lockout&&now-offSince>=cfg.minOffMs){transition(STARTING,now);return {RELEASE,desiredFan};}
+      if(demand&&i.permission&&!i.lockout&&now-offSince>=cfg.minOffMs){transition(STARTING,now);return {RELEASE,desiredFan};}
       return {};
     }
     if(i.fan<0){trip(FAN,now);return {};}
