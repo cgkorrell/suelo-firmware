@@ -9,6 +9,7 @@
 namespace suelo {
 class OtaPollService {
 public:
+  uint32_t stackFree() const {return worker?uint32_t(uxTaskGetStackHighWaterMark(worker)):0;}
   bool begin(const char* device,ConnectivityService& net);
   void enable(bool on){automatic.store(on);force.store(on);}
   bool check(){if(!worker)return false;force.store(true);return true;}

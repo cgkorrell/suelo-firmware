@@ -9,6 +9,7 @@ namespace suelo {
 // All Wi-Fi and SNTP setup runs in a low-priority worker, never in the AWG loop.
 class ConnectivityService {
 public:
+  uint32_t stackFree() const {return worker?uint32_t(uxTaskGetStackHighWaterMark(worker)):0;}
   struct Snapshot {
     bool configured, connected, clockValid, ntpSeen;
     int status, rssi;

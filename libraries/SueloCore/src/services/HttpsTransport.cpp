@@ -7,6 +7,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <NetworkClientSecure.h>
+#include <esp_heap_caps.h>
 namespace suelo {
 namespace {
 SemaphoreHandle_t lease=nullptr;
@@ -45,6 +46,8 @@ int HttpsTransport::request(const char* url,const char* body,String& response,St
   response="";location="";
   if(!url||strncmp(url,"https://",8))return -100;
   const char* kind=roots?"GITHUB":"SHEETS";uint32_t start=millis();
+  const uint32_t caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+  const size_t freeBefore=heap_caps_get_free_size(caps), largestBefore=heap_caps_get_largest_free_block(caps);
   NetworkClientSecure client;client.setCACert(roots?roots:GOOGLE_ROOTS);client.setHandshakeTimeout(12);
   HTTPClient http;http.setConnectTimeout(8000);http.setTimeout(12000);http.setReuse(false);http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   if(!http.begin(client,String(url)))return -101;
@@ -55,10 +58,14 @@ int HttpsTransport::request(const char* url,const char* body,String& response,St
   Serial.printf("HTTPS_BEGIN service=%s method=%s\n",kind,body?"POST":"GET");
   int code=body?http.POST((uint8_t*)body,strlen(body)):http.GET();
   Serial.printf("HTTPS_HEADERS service=%s http=%d elapsed_ms=%lu\n",kind,code,(unsigned long)(millis()-start));
+  if(code<0){char err[128]={};int tls=client.lastError(err,sizeof err);err[sizeof err-1]=0;
+    Serial.printf("HTTPS_FAIL service=%s http=%d tls=%d detail=%s\n",kind,code,tls,err);
+  }
   if(code==302||code==303)location=http.header("Location");
   if(code==200)code=readBody(http,response,limit);
   http.end();vTaskDelay(1);
   Serial.printf("HTTPS_END service=%s result=%d bytes=%u elapsed_ms=%lu heap=%lu\n",kind,code,(unsigned)response.length(),(unsigned long)(millis()-start),(unsigned long)ESP.getFreeHeap());
+  Serial.printf("HTTPS_MEM service=%s internal_before=%lu largest_before=%lu internal_after=%lu largest_after=%lu stack_free_bytes=%lu\n",kind,(unsigned long)freeBefore,(unsigned long)largestBefore,(unsigned long)heap_caps_get_free_size(caps),(unsigned long)heap_caps_get_largest_free_block(caps),(unsigned long)uxTaskGetStackHighWaterMark(nullptr));
   return code;
 }
 }

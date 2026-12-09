@@ -11,6 +11,7 @@ struct CloudSample {char utc[25];uint32_t uptime;uint32_t seq;float values[23];u
 struct CloudOtaEvent {uint32_t magic,token,sourceBuild,targetBuild;char started[25],finished[25];uint8_t outcome;int32_t error;};
 class GoogleSheetsService {
 public:
+  uint32_t stackFree() const {return task?uint32_t(uxTaskGetStackHighWaterMark(task)):0;}
   bool begin(const char* device,ConnectivityService& net);
   bool configured() const{return ready;}
   bool stageUrl(const char*);bool stageKey(const char*);bool save();

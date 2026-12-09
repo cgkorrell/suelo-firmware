@@ -9,6 +9,7 @@ namespace suelo {
 // Worker owns download and flash handle; main loop owns actuator permission.
 class OtaInstaller {
 public:
+  uint32_t stackFree() const {return task?uint32_t(uxTaskGetStackHighWaterMark(task)):0;}
  enum State { IDLE, WAITING, DOWNLOADING, VERIFIED, FAILED };
  bool begin();
  bool start(const OtaManifest& manifest);

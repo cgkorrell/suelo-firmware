@@ -20,5 +20,15 @@ int main(){using suelo::SdService;SdService d,disabled;
  corruptRead=true;assert(d.test()==-29&&SD.exists(path));corruptRead=false;SD.files.erase(path);
  failRemove=true;assert(d.test()==-30&&SD.exists(path));failRemove=false;SD.files.erase(path);
  assert(d.files()==0);assert(d.unmount()==0&&!d.mounted()&&!SPI.started);assert(d.unmount()==0);assert(d.info()==-21);assert(d.mount()==0);assert(d.test()==0);assert(d.unmount()==0);
- puts("SD service mock regression PASS");
+ assert(d.execute(SdService::MOUNT)==0&&!d.mounted()&&!SPI.started);
+ assert(d.execute(SdService::INFO)==0&&!d.mounted());
+ assert(d.execute(SdService::FILES)==0&&!d.mounted());
+ assert(d.execute(SdService::UNMOUNT)==0&&!d.mounted());
+ SD.failMount=true;assert(d.execute(SdService::TEST)==-20&&!d.mounted()&&!SPI.started);SD.failMount=false;
+ shortWrite=true;assert(d.execute(SdService::TEST)==-25&&!d.mounted()&&!SPI.started);shortWrite=false;SD.files.erase(path);
+ corruptRead=true;assert(d.execute(SdService::TEST)==-29&&!d.mounted()&&!SPI.started);corruptRead=false;SD.files.erase(path);
+ auto before=d.mounts.load();for(int i=0;i<100;++i){assert(d.execute(SdService::TEST)==0&&!d.mounted()&&!SPI.started);}
+ assert(d.mounts.load()==before+100&&d.mounts.load()==d.unmounts.load());
+ assert(SD.files.size()==1&&SD.files["/existing.csv"].size()==3);
+ puts("SD service mock regression PASS (including 100 on-demand cycles)");
 }

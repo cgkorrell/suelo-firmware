@@ -7,7 +7,7 @@ namespace suelo {
 // Single filesystem owner. Only the controller submits jobs; no SD calls on CPU1.
 class SdService {
 public:
- enum Job : uint32_t { MOUNT=1, UNMOUNT, INFO, TEST, FILES };
+ enum Job : uint32_t { MOUNT=1, UNMOUNT, INFO, TEST, FILES, STRESS };
  bool begin(int cs,int clk,int mosi,int miso);
  bool available() const {return task!=nullptr;}
  bool busy() const {return working.load();}
@@ -21,6 +21,8 @@ private:
  std::atomic<uint32_t> jobs{0},errors{0},elapsed{0},maxElapsed{0},heapBefore{0},heapAfter{0},capacityMiB{0},freeMiB{0},cardType{0};
  std::atomic<int> result{0};
  static void entry(void* arg);void run();
+ int execute(Job job);
+ std::atomic<uint32_t> mounts{0},unmounts{0},stressPassed{0},stackFree{0};
  int mount();int unmount();int info();int test();int files();
 };
 }

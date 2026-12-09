@@ -91,9 +91,10 @@ private:
     if(!strcmp(c,"status")){sd.status(sdBootEnabled);return;}
     if(!sd.available()){Serial.println("SD unavailable: pin map disabled or worker failed");return;}
     if(sd.busy()){Serial.println("SD busy; retry after job completes");return;}
-    if(!strcmp(c,"on")||!strcmp(c,"off")){bool on=!strcmp(c,"on");if(!savePreference("sdboot",on)){Serial.println("SD preference save failed");return;}sdBootEnabled=on;Serial.printf("SD boot mount %s (persistent)\n",on?"ON":"OFF");Serial.println(sd.request(on?SdService::MOUNT:SdService::UNMOUNT)?"SD job queued":"SD job rejected");return;}
+    if(!strcmp(c,"on")||!strcmp(c,"off")){bool on=!strcmp(c,"on");if(!savePreference("sdboot",on)){Serial.println("SD preference save failed");return;}sdBootEnabled=on;Serial.printf("SD service %s (persistent; on-demand)\n",on?"ON":"OFF");Serial.println(sd.request(on?SdService::MOUNT:SdService::UNMOUNT)?"SD job queued":"SD job rejected");return;}
+    // Explicit diagnostic requests remain possible with automatic boot probe disabled.
     SdService::Job job;
-    if(!strcmp(c,"mount"))job=SdService::MOUNT;else if(!strcmp(c,"unmount"))job=SdService::UNMOUNT;else if(!strcmp(c,"info"))job=SdService::INFO;else if(!strcmp(c,"test"))job=SdService::TEST;else if(!strcmp(c,"files"))job=SdService::FILES;else{Serial.println("Unknown SD command");return;}
+    if(!strcmp(c,"mount"))job=SdService::MOUNT;else if(!strcmp(c,"unmount"))job=SdService::UNMOUNT;else if(!strcmp(c,"info"))job=SdService::INFO;else if(!strcmp(c,"test"))job=SdService::TEST;else if(!strcmp(c,"files"))job=SdService::FILES;else if(!strcmp(c,"stress"))job=SdService::STRESS;else{Serial.println("Unknown SD command");return;}
     Serial.println(sd.request(job)?"SD job queued":"SD job rejected");
   }
   bool persistEvent(){Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBytes("event",&event,sizeof event)==sizeof event;p.end();return ok;}
@@ -185,6 +186,7 @@ private:
     return sheets.enqueue(s,test);
   }
   void memoryStatus(){
+    Serial.printf("STACK free_bytes net=%lu cloud=%lu poll=%lu installer=%lu loop=%lu\n",(unsigned long)network.stackFree(),(unsigned long)sheets.stackFree(),(unsigned long)ota.stackFree(),(unsigned long)installer.stackFree(),(unsigned long)uxTaskGetStackHighWaterMark(nullptr));
     const auto* running=esp_ota_get_running_partition();const auto* next=esp_ota_get_next_update_partition(nullptr);
     Serial.printf("MEM flash=%lu sketch=%lu running_slot=%lu next_ota_slot=%lu heap=%lu min_heap=%lu largest_internal=%lu\n",(unsigned long)ESP.getFlashChipSize(),(unsigned long)ESP.getSketchSize(),(unsigned long)(running?running->size:0),(unsigned long)(next?next->size:0),(unsigned long)ESP.getFreeHeap(),(unsigned long)ESP.getMinFreeHeap(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
   }
@@ -219,7 +221,7 @@ private:
     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
     "sheets status | url VALUE | key VALUE | save | on | off | test\n"
     "ota status | check | on | off | update | acknowledge | auto on/off | event clear\n"
-    "sd status | info | mount | unmount | test | files | on | off\n"
+    "sd status | info | mount | unmount | test | files | stress | on | off\n"
     "hx status | hx clear; tare/cal require confirmed standby; memory; version\n"
     "zaf arm | disarm | status | stats | raw on | raw off\n"
     "zaf power on | off | toggle\n"
