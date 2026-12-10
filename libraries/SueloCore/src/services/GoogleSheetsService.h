@@ -15,6 +15,7 @@ public:
   uint32_t stackFree() const {return task?uint32_t(uxTaskGetStackHighWaterMark(task)):0;}
   bool begin(const char* device,ConnectivityService& net,SdService& sd,bool storageAvailable);
   bool configured() const{return ready;}
+  bool uploadInFlight() const{return inFlight.load();}
   bool stageUrl(const char*);bool stageKey(const char*);bool save();
   bool enable();void disable();bool enabled() const{return automatic.load();}
   bool samplingEnabled() const{return automatic.load()||storageEnabled.load();}

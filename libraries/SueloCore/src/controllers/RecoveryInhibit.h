@@ -19,7 +19,7 @@ public:
     if(state==SAFE)return NONE;
     if(state==PENDING){
       if(safe&&!busy){state=SAFE;return NONE;}
-      if(!valid||!busy||now-requestedAt>=10000){state=FAILED;return MUTE;}
+      if(!valid||!busy||now-requestedAt>=15000){state=FAILED;return MUTE;}
       return NONE;
     }
     if(!valid||busy||muted)return NONE;

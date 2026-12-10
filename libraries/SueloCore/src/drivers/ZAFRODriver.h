@@ -35,13 +35,19 @@ void receive(){if(drops!=seenDrops){seenDrops=drops;count=0;overflow=true;} Edge
 uint64_t nextHB=0,pairAt=0;uint32_t sent=0;
 void pulse(unsigned a,unsigned b){digitalWrite(ZAFRO_TX,LOW);delayMicroseconds(a);digitalWrite(ZAFRO_TX,HIGH);delayMicroseconds(b);}
 void transmit(uint8_t cmd){uint64_t start=esp_timer_get_time();uint8_t b[]={0x30,cmd,(uint8_t)(0x8a+cmd)};pulse(4446,2223);for(uint8_t v:b)for(int i=7;i>=0;i--)pulse(247,(v&(1<<i))?741:247);pulse(247,300);digitalWrite(ZAFRO_TX,LOW);delayMicroseconds(494);digitalWrite(ZAFRO_TX,HIGH);++sent;if(cmd||verbose)Serial.printf("TX 30 %02X %02X\n",cmd,b[2]);if(cmd){commandStart=(uint32_t)start;pairAt=start+PAIR;}else nextHB=start+HB;}
-// Single outstanding command: verify a new status; never blindly retry a toggle.
+// One native step at a time; retry only after fresh post-transmission evidence.
 uint8_t queued=0,waiting=0;uint32_t issued=0,priorGood=0;int oldFan=-1;uint8_t oldMode=0;bool oldPower=false,oldInhibit=false;
+unsigned retries=0; bool retryQueued=false;
+uint32_t ackCount=0, timeoutCount=0, retryCount=0, recoveredCount=0, exhaustedCount=0, ackMax=0, ackTotal=0;
 bool failed=false;int wantPower=-1,wantFan=-1,wantMode=-1,wantInhibit=-1; unsigned modeSteps=0,fanSteps=0;
-void cancel(){queued=waiting=0;wantPower=wantFan=wantMode=wantInhibit=-1;modeSteps=fanSteps=0;}
-bool enqueue(uint8_t c){if(!armed||!fresh()||queued||waiting||pairAt)return false;queued=c;return true;}
-void serviceTX(){if(heartbeatMuted)return;uint64_t now=esp_timer_get_time();if(pairAt&&now>=pairAt){pairAt=0;transmit(0);return;}if(pairAt)return;if(queued){if(!armed||!fresh()){queued=0;return;}waiting=queued;queued=0;oldFan=fan();oldMode=st[7];oldPower=on();oldInhibit=inhibit();priorGood=good;issued=millis();transmit(waiting);return;}if(now>=nextHB)transmit(0);}
-void ack(){if(!waiting)return;bool yes=false;if(good!=priorGood&&fresh()&&int32_t(lastFrameStart-commandStart)>=0){switch(waiting){case 0x69:yes=(on()||standby())&&on()!=oldPower;break;case 0x67:yes=fan()>=0&&fan()!=oldFan;break;case 0x68:yes=st[7]!=oldMode;break;case 0x6c:yes=inhibit()&&!relay();break;case 0x6d:yes=!inhibit() && (st[10]&64);break;}}if(yes){Serial.printf("ACK %02X\n",waiting);waiting=0;}else if(millis()-issued>3500){Serial.printf("ACK TIMEOUT %02X; no blind retry\n",waiting);failed=true;armed=false;cancel();}}
+void cancel(){queued=waiting=0;retries=0;retryQueued=false;wantPower=wantFan=wantMode=wantInhibit=-1;modeSteps=fanSteps=0;}
+bool enqueue(uint8_t c){if(!armed||!fresh()||queued||waiting||pairAt)return false;queued=c;retries=0;retryQueued=false;return true;}
+void serviceTX(){if(heartbeatMuted)return;uint64_t now=esp_timer_get_time();if(pairAt&&now>=pairAt){pairAt=0;transmit(0);return;}if(pairAt)return;if(queued){if(!armed||!fresh()){queued=0;return;}waiting=queued;queued=0;if(retryQueued){++retryCount;retryQueued=false;}oldFan=fan();oldMode=st[7];oldPower=on();oldInhibit=inhibit();priorGood=good;issued=millis();transmit(waiting);return;}if(now>=nextHB)transmit(0);}
+void ack(){if(!waiting)return;bool yes=false;bool post=good!=priorGood&&fresh()&&int32_t(lastFrameStart-commandStart)>=0;bool known=false;
+if(post){switch(waiting){case 0x69:known=on()||standby();yes=known&&on()!=oldPower;break;case 0x67:known=on()&&fan()>=0;yes=known&&fan()!=oldFan;break;case 0x68:known=on()&&(st[7]==1||st[7]==2||st[7]==4||st[7]==8||st[7]==16);yes=known&&st[7]!=oldMode;break;case 0x6c:case 0x6d:known=on();yes=known&&(waiting==0x6c?(inhibit()&&!relay()):(!inhibit()&&(st[10]&64)));break;}}
+if(yes){uint32_t latency=millis()-issued;++ackCount;ackTotal+=latency;if(latency>ackMax)ackMax=latency;if(retries)++recoveredCount;Serial.printf("ACK %02X latency_ms=%lu retries=%u\n",waiting,(unsigned long)latency,retries);waiting=0;retries=0;}
+else if(millis()-issued>=3500){++timeoutCount;Serial.printf("ACK TIMEOUT %02X attempt=%u fresh_post=%d\n",waiting,retries+1,post);if(retries<3&&post&&known){++retries;queued=waiting;waiting=0;retryQueued=true;Serial.printf("ZAF RETRY %02X attempt=%u\n",queued,retries+1);}else{++exhaustedCount;Serial.println("ZAF command failed: retry budget exhausted or state uncertain");failed=true;armed=false;cancel();}}}
+
 void goals(){if(!armed||!fresh()||waiting||queued||pairAt)return;if(wantPower>=0){if((on()||standby())&&on()==(bool)wantPower)wantPower=-1;else if(on()||standby()){enqueue(0x69);return;}else{Serial.println("Power goal failed: unknown state");wantPower=-1;return;}}if(!on()){if(wantInhibit>=0||wantMode>=0||wantFan>=0){Serial.println("Goal cancelled: power not ON");cancel();}return;}if(wantInhibit>=0){if(inhibit()==(bool)wantInhibit&&(wantInhibit?!relay():!!(st[10]&64)))wantInhibit=-1;else{enqueue(wantInhibit?0x6c:0x6d);return;}}if(wantMode>=0){if(st[7]==wantMode)wantMode=-1;else{if(modeSteps>=4){Serial.println("Mode goal failed");wantMode=-1;}else if(enqueue(0x68))++modeSteps;return;}}if(wantFan>=0){if(fan()==wantFan)wantFan=-1;else if(fan()<0){Serial.println("Fan goal failed: state unknown");wantFan=-1;}else if(fan()>=0){if(fanSteps>=3){Serial.println("Fan goal failed");wantFan=-1;}else if(enqueue(0x67))++fanSteps;}}}
 
 public:
@@ -83,6 +89,9 @@ public:
   bool setFanSpeed(int speed){if(!ready()||!on()||fan()<0||speed<0||speed>2)return false;wantFan=speed;fanSteps=0;return true;}
   // Native mode values: 2 dry, 4 basement, 8 living, 16 continuous.
   bool setMode(uint8_t value){if(!ready()||!on()||(value!=2&&value!=4&&value!=8&&value!=16))return false;wantMode=value;modeSteps=0;return true;}
+  bool prioritizeInhibit(){if(pairAt||!fresh()||!on()||heartbeatMuted)return false;if(wantInhibit==1)return true;cancel();armed=true;failed=false;wantInhibit=1;return true;}
+  struct Counters {uint32_t ack,timeouts,retries,recovered,exhausted,latencyTotal,latencyMax,goodFrames,badFrames,rxDrops,transmissions;};
+  Counters counters()const{return {ackCount,timeoutCount,retryCount,recoveredCount,exhaustedCount,ackTotal,ackMax,good,bad,drops,sent};}
   bool inhibitCompressor(){if(!ready()||!on())return false;wantInhibit=1;return true;}
   bool releaseCompressor(){if(!ready()||!on())return false;wantInhibit=0;return true;}
   // This is an ordinary acknowledged standby request, not an emergency stop.
@@ -90,7 +99,7 @@ public:
   struct Status {bool valid,powerKnown,powerOn,relayReported,inhibited,permission,lockout,bucketCandidate,defrostIndicatorCandidate;int fanSpeed;uint8_t mode,humidity,targetHumidity;uint32_t ageMs;uint8_t raw[18];};
   Status getStatus(){Status v{};v.valid=fresh();v.powerKnown=v.valid&&(on()||standby());v.powerOn=v.valid&&on();v.relayReported=v.valid&&relay();v.inhibited=v.valid&&inhibit();v.permission=v.valid&&!!(st[10]&64);v.lockout=v.valid&&lockout();v.bucketCandidate=v.valid&&!!(st[9]&16);v.defrostIndicatorCandidate=v.valid&&!!(st[3]&4);v.fanSpeed=v.valid&&on()?fan():-1;v.mode=v.valid?st[7]:0;v.humidity=st[12];v.targetHumidity=st[11];v.ageMs=have?millis()-last:UINT32_MAX;memcpy(v.raw,st,18);return v;}
   void setRawLoggingEnabled(bool enable){verbose=enable;}
-  void printStatus(){status();if(fresh())Serial.printf("status_age_ms=%lu defrost_indicator_candidate=%d\n",(unsigned long)(millis()-last),!!(st[3]&4));Serial.printf("good=%lu bad=%lu dropped=%lu TX=%lu armed=%d fault=%d busy=%d heartbeat_muted=%d\n",(unsigned long)good,(unsigned long)bad,(unsigned long)drops,(unsigned long)sent,armed,failed,isBusy(),heartbeatMuted);}
+  void printStatus(){status();if(fresh())Serial.printf("status_age_ms=%lu defrost_indicator_candidate=%d\n",(unsigned long)(millis()-last),!!(st[3]&4));Serial.printf("good=%lu bad=%lu dropped=%lu TX=%lu armed=%d fault=%d busy=%d heartbeat_muted=%d\n",(unsigned long)good,(unsigned long)bad,(unsigned long)drops,(unsigned long)sent,armed,failed,isBusy(),heartbeatMuted);Serial.printf("ZAF_COMMANDS ack=%lu timeouts=%lu retries=%lu recovered=%lu exhausted=%lu ack_max_ms=%lu\n",(unsigned long)ackCount,(unsigned long)timeoutCount,(unsigned long)retryCount,(unsigned long)recoveredCount,(unsigned long)exhaustedCount,(unsigned long)ackMax);}
   // No light or direct auto-humidity command; UI removed.
 };
 

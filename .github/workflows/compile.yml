@@ -80,6 +80,8 @@ jobs:
           /tmp/recovery-test
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/stubs -Ilibraries/SueloCore/src tests/host/test_zafro.cpp libraries/SueloCore/src/drivers/ZAFRODriver.cpp -o /tmp/zafro-test
           /tmp/zafro-test
+          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_fan_test_plan.cpp -o /tmp/fan-plan-test
+          /tmp/fan-plan-test
 
       - name: Reject private configuration in CI
         run: |

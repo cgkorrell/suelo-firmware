@@ -4,7 +4,7 @@
 namespace suelo {
 // Bench commissioning defaults, not manufacturer-rated limits.
 struct AutoAWGConfig {
-  float startRH=50, stopRH=45, frostC=-5, thawC=5, hotC=75;
+  float startRH=50, stopRH=45, frostC=0, thawC=5, hotC=75;
   uint32_t frostMs=120000, thawMs=60000, maxDefrostMs=1800000, minOffMs=200000;
   uint8_t externalDuty[3]={40,70,100};
   bool valid()const{return isfinite(startRH)&&isfinite(stopRH)&&stopRH>=10&&startRH<=95&&startRH>stopRH&&isfinite(frostC)&&frostC>=-20&&frostC<=0&&isfinite(thawC)&&thawC>=1&&thawC<=20&&isfinite(hotC)&&hotC>=40&&hotC<=85&&frostMs>=10000&&frostMs<=600000&&thawMs>=10000&&thawMs<=600000&&minOffMs>=190000&&minOffMs<=900000&&maxDefrostMs>minOffMs&&maxDefrostMs>thawMs&&maxDefrostMs<=7200000&&externalDuty[0]<=externalDuty[1]&&externalDuty[1]<=externalDuty[2]&&externalDuty[2]<=100;}
@@ -133,7 +133,7 @@ private:
   uint32_t highAt=0,drainRequestedAt=0;
   void startDrain(Drain d,uint32_t now){drainage=d;drainConfirmed=false;drainRequestedAt=now;highTracking=false;}
   bool drainDone(uint32_t now,const Input& i,uint32_t duration){
-    if(i.fan!=0||i.busy){if(drainConfirmed||now-drainRequestedAt>=15000)trip(FAN,now);return false;}
+    if(i.fan!=0||i.busy){if(drainConfirmed||now-drainRequestedAt>=45000)trip(FAN,now);return false;}
     if(!drainConfirmed){drainConfirmed=true;drainAt=now;}
     return now-drainAt>=duration;
   }
