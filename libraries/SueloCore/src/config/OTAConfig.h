@@ -1,8 +1,8 @@
 #pragma once
 #include <stdint.h>
 namespace suelo { namespace OTAConfig {
-constexpr char VERSION[]="0.5.0-rc1-fix1";
-constexpr uint32_t BUILD=50002;
+constexpr char VERSION[]="0.5.0-rc1-fix2";
+constexpr uint32_t BUILD=50003;
 constexpr uint32_t POLL_MS=60000;
 constexpr char BASE_URL[]="https://raw.githubusercontent.com/cgkorrell/suelo-awg-ota/main/";
 constexpr uint32_t AUTO_CHECK_MS=5000;

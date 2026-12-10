@@ -76,6 +76,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_auto_awg.cpp -o /tmp/awg-auto-test
           /tmp/awg-auto-test
+          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_recovery_inhibit.cpp -o /tmp/recovery-test
+          /tmp/recovery-test
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/stubs -Ilibraries/SueloCore/src tests/host/test_zafro.cpp libraries/SueloCore/src/drivers/ZAFRODriver.cpp -o /tmp/zafro-test
           /tmp/zafro-test
 
