@@ -18,3 +18,6 @@ Driver uses the tested blocking pulse encoder and ISR edge ring. Paired heartbea
 
 ## rc3 cloud telemetry
 See [cloud deployment and test protocol](docs/CLOUD_RC3.md). AWG1/AWG2 serial monitor now uses 115200 baud. Cloud uploads are opt-in per boot, configured through NVS; PowerMonitor is unchanged.
+
+## Build 50005 — 0.5.0-rc1-fix4
+See [release notes and bench test protocol](docs/AUTO_RC1_FIX4.md). Expanded temperature settings, calibration offsets, external fan override and HX711 fault containment.

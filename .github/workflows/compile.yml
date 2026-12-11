@@ -83,6 +83,13 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_fan_test_plan.cpp -o /tmp/fan-plan-test
           /tmp/fan-plan-test
 
+      - name: Test temperature calibration and HX711 fault recovery
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_sensor_guards.cpp -o /tmp/sensor-guards-test
+          /tmp/sensor-guards-test
+          g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/hx_stubs -Ilibraries/SueloCore/src tests/host/test_hx711_driver.cpp libraries/SueloCore/src/drivers/HX711Driver.cpp -o /tmp/hx-driver-test
+          /tmp/hx-driver-test
+
       - name: Reject private configuration in CI
         run: |
           test -z "$(find . -name PrivateConfig.h -print -quit)"

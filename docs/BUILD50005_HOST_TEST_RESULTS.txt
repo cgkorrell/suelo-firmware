@@ -1,0 +1,21 @@
+PASS receiver: authenticated batch, null cells, duplicate retry, partial overlap, bad key, invalid device, duplicate IDs, formula injection rejection
+PASS v2: non-destructive migration, idempotent setup, v1 coexistence, v2 metadata, schema checks, OTA start/end events, event deduplication, absent timestamps and failure reporting
+PASS v3: v2 migration, original row preservation, unknown UTC, mixed firmware builds, 64-bit uptime, >100-row lost-ACK replay, partial overlap, validation, v1/v2 compatibility
+PASS autonomous state schema extension
+PASS: OTA manifest parser (21 cases: equal/newer/older, malformed, wrong target, size and hash validation)
+PASS automatic OTA policy: 19 cases, including opt-in, stale/no newer manifest, pending journal, failure latch and active ZAF readiness
+Staged AWG1 build 30410; 5 bytes; SHA-256 bb85d9296bbfed11a4c9b8f1bbdf7ba83d99b7a06e1e3fa8520b28eb0d3cb912
+Staged AWG1 build 30410; 5 bytes; SHA-256 bb85d9296bbfed11a4c9b8f1bbdf7ba83d99b7a06e1e3fa8520b28eb0d3cb912
+Staged AWG1 build 30411; 5 bytes; SHA-256 bb85d9296bbfed11a4c9b8f1bbdf7ba83d99b7a06e1e3fa8520b28eb0d3cb912
+PASS publisher: valid, repeat, newer, downgrade, changed equal build, filename collision, corruption
+Small HTTP body: 18 cases passed
+SD service mock regression PASS (including 100 on-demand cycles)
+PASS journal: CRC, round trip, 64-bit uptime, unknown UTC, day rotation, immutable IDs/provenance, retry, torn checkpoints, partial tails, corrupt row detection
+PASS cloud flow: offline journal beyond RAM capacity, reboot replay, lost ACK, Sheets pause, recovery, SD-failure fallback; real worker logic with synchronous mocks
+PASS retry backoff
+PASS: auto enable gating, humidity hysteresis, lockout/dwell, strict frost/time, continuity, thaw/dwell, defrost timeout, thermal/sensor/link faults, stop, fan hysteresis, mode, uptime wrap, confirmed drain dwell, periodic/forced drainage, override, preemption, transient sensor loss
+PASS recovery inhibit: boot, link recovery, no interference with manual operation, one attempt, timeout, failure latch
+PASS: waveform, all command retries, three-retry exhaustion, priority inhibit, no blind toggles, stale/recovery
+PASS fan test schedule: 60 targets, three 20-minute stages, always different speed
+PASS: temperature offsets, bounds, invalid readings, HX cadence/ready/sentinel/stuck/wrap guards
+PASS: bounded HX read, tare/calibration, invalid word, ready stuck, retry, recovery, timeout, persistence

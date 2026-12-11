@@ -7,7 +7,24 @@ struct AutoAWGConfig {
   float startRH=50, stopRH=45, frostC=0, thawC=5, hotC=75;
   uint32_t frostMs=120000, thawMs=60000, maxDefrostMs=1800000, minOffMs=200000;
   uint8_t externalDuty[3]={40,70,100};
-  bool valid()const{return isfinite(startRH)&&isfinite(stopRH)&&stopRH>=10&&startRH<=95&&startRH>stopRH&&isfinite(frostC)&&frostC>=-20&&frostC<=0&&isfinite(thawC)&&thawC>=1&&thawC<=20&&isfinite(hotC)&&hotC>=40&&hotC<=85&&frostMs>=10000&&frostMs<=600000&&thawMs>=10000&&thawMs<=600000&&minOffMs>=190000&&minOffMs<=900000&&maxDefrostMs>minOffMs&&maxDefrostMs>thawMs&&maxDefrostMs<=7200000&&externalDuty[0]<=externalDuty[1]&&externalDuty[1]<=externalDuty[2]&&externalDuty[2]<=100;}
+  // Keep the legacy NVS structure layout. Preserve the previous -20 C lower bound.
+  static constexpr float minFrostC=-20, maxFrostC=5, minThawC=0, maxThawC=20, minGapC=0.5f;
+  const char* error()const{
+    if(!isfinite(startRH)||startRH>95||startRH<10)return "rh_start: 10..95 percent";
+    if(!isfinite(stopRH)||stopRH<10||stopRH>95)return "rh_stop: 10..95 percent";
+    if(startRH<=stopRH)return "rh_start must exceed rh_stop";
+    if(!isfinite(frostC)||frostC<minFrostC||frostC>maxFrostC)return "frost_c: -20..5 C";
+    if(!isfinite(thawC)||thawC<minThawC||thawC>maxThawC)return "thaw_c: 0..20 C";
+    if(thawC-frostC<minGapC)return "thaw_c must exceed frost_c by at least 0.5 C";
+    if(!isfinite(hotC)||hotC<40||hotC>85)return "hot_c: 40..85 C";
+    if(frostMs<10000||frostMs>600000)return "frost_s: 10..600 s";
+    if(thawMs<10000||thawMs>600000)return "thaw_s: 10..600 s";
+    if(minOffMs<190000||minOffMs>900000)return "min_off_s: 190..900 s";
+    if(maxDefrostMs>7200000||maxDefrostMs<=minOffMs||maxDefrostMs<=thawMs)return "max_defrost_s: > min_off_s and thaw_s, <=7200 s";
+    if(externalDuty[0]>externalDuty[1]||externalDuty[1]>externalDuty[2]||externalDuty[2]>100)return "earth duty: 0..100, low <= med <= high";
+    return nullptr;
+  }
+  bool valid()const{return error()==nullptr;}
 };
 class AutoAWGPolicy {
 public:
@@ -24,6 +41,12 @@ public:
   bool periodicDrain=false;
   uint32_t drainIntervalMs=600000,runDrainMs=10000,thawDrainMs=60000;
   int fanOverride=-1;
+  // Volatile, opt-in; NaN disables only the periodic-drain temperature gate.
+  float periodicDrainMinC=NAN;
+  int earthOverride=-1;
+  bool setEarthOverride(int duty){if((state!=WAIT&&state!=RUN&&state!=DEFROST)||duty< -1||duty>100)return false;earthOverride=duty;return true;}
+  unsigned earthDuty()const{return state!=FAULT&&earthOverride>=0?unsigned(earthOverride):cfg.externalDuty[desiredFan];}
+  bool periodicDrainEligible(float evap)const{return !isfinite(periodicDrainMinC)||evap>=periodicDrainMinC;}
   enum Drain : uint8_t { NO_DRAIN, RUN_DRAIN, THAW_DRAIN };
   Drain drainage=NO_DRAIN;
   bool drainConfirmed=false;
@@ -39,7 +62,7 @@ public:
   uint32_t offMs(uint32_t now)const{return offConfirmed?now-offSince:0;}
   static const char* name(State s){switch(s){case WAIT:return "AUTO_WAIT";case STARTING:return "AUTO_STARTING";case RUN:return "AUTO_RUN";case DEFROST:return "AUTO_DEFROST";case FAULT:return "AUTO_FAULT";case STOPPING:return "AUTO_STOPPING";default:return "MANUAL";}}
   static const char* reason(Fault f){switch(f){case SENSOR:return "SENSOR";case HOT:return "HOT";case LINK:return "LINK";case COMMAND:return "COMMAND";case POWER:return "POWER";case DEFROST_TIMEOUT:return "DEFROST_TIMEOUT";case START_TIMEOUT:return "START_TIMEOUT";case INHIBIT_TIMEOUT:return "INHIBIT_TIMEOUT";case FAN:return "FAN";case MODE:return "MODE";default:return "NONE";}}
-  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;demand=false;sensorMissing=false;fanOverride=-1;normalFan=i.fan;sampleIndex=0;offSince=now;desiredFan=i.fan;sampleCount=0;sampleAt=now-5000;decisionAt=now;fanAt=now;transition(WAIT,now);return true;}
+  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;demand=false;sensorMissing=false;fanOverride=-1;earthOverride=-1;normalFan=i.fan;sampleIndex=0;offSince=now;desiredFan=i.fan;sampleCount=0;sampleAt=now-5000;decisionAt=now;fanAt=now;transition(WAIT,now);return true;}
   void stop(uint32_t now){if(owned()&&state!=FAULT&&state!=STOPPING)transition(STOPPING,now);}
   bool leaveFault(const Input& i,uint32_t now=0){if(state!=FAULT||muted||!i.valid||i.busy||i.relay||(i.power&&!i.inhibited))return false;transition(MANUAL,now);fault=NONE;demand=false;return true;}
   bool mayRearmFaultFan(uint32_t now,const Input& i,uint32_t statusAgeMs)const{
@@ -117,7 +140,7 @@ public:
         desiredFan=0;
         if(drainDone(now,i,runDrainMs)){drainage=NO_DRAIN;drainConfirmed=false;highTracking=false;desiredFan=fanOverride>=0?fanOverride:normalFan;}
         else return drainAction(i);
-      }else if(periodicDrain&&desiredFan==2&&i.fan==2&&!i.busy&&!i.lockout&&i.relay&&!i.inhibited){
+      }else if(periodicDrain&&periodicDrainEligible(i.evap)&&desiredFan==2&&i.fan==2&&!i.busy&&!i.lockout&&i.relay&&!i.inhibited){
         if(!highTracking){highTracking=true;highAt=now;}
         if(now-highAt>=drainIntervalMs&&requestDrain(now,i)){desiredFan=0;return drainAction(i);}
       }else highTracking=false;
@@ -142,7 +165,7 @@ private:
   uint32_t conditionAt=0,conditionSample=0,sampleAt=0,decisionAt=0,fanAt=0;
   unsigned sampleCount=0,sampleIndex=0;float airSamples[3]{};
   void resetCondition(){conditionActive=false;}
-  void transition(State s,uint32_t now){state=s;entered=now;drainage=NO_DRAIN;drainConfirmed=false;highTracking=false;if(s==MANUAL||s==FAULT)fanOverride=-1;resetCondition();offConfirmed=false;conditionSample=now-10000;}
+  void transition(State s,uint32_t now){state=s;entered=now;drainage=NO_DRAIN;drainConfirmed=false;highTracking=false;if(s==MANUAL||s==FAULT){fanOverride=-1;earthOverride=-1;}resetCondition();offConfirmed=false;conditionSample=now-10000;}
   // Qualifying samples every 10 s; reset immediately on a contrary reading or gap.
   bool condition(uint32_t now,bool qualifies,uint32_t duration){if(!qualifies){resetCondition();return false;}if(now-conditionSample<10000)return false;if(now-conditionSample>15000)resetCondition();conditionSample=now;if(!conditionActive){conditionActive=true;conditionAt=now;}return now-conditionAt>=duration;}
 };
