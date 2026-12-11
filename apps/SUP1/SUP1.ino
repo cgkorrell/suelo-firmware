@@ -17,6 +17,7 @@
 #include "broker_ca.h"
 #include "SupVersion.h"
 #include "SupOtaPolicy.h"
+#include <SueloCore.h>
 #include <services/OtaPollService.h>
 #include <services/OtaInstaller.h>
 #include <services/HttpsTransport.h>
