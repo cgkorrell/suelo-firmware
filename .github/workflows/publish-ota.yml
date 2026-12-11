@@ -10,7 +10,7 @@ on:
         description: Device receiving the release
         required: true
         type: choice
-        options: [AWG1, AWG2]
+        options: [AWG1, AWG2, SUP1]
 permissions:
   contents: read
   actions: read

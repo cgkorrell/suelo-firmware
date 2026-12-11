@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [AWG1, AWG2, PowerMonitor]
+        app: [AWG1, AWG2, PMON, SUP1]
 
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +29,7 @@ jobs:
         run: |
           arduino-cli lib install "OneWire@2.3.8"
           arduino-cli lib install "HX711 Arduino Library@0.7.5"
+          arduino-cli lib install "PubSubClient@2.8"
 
       - name: Test cloud receiver
         run: |
@@ -46,6 +47,9 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_ota_auto_policy.cpp -o /tmp/ota-auto-test
           /tmp/ota-auto-test
           python3 tests/host/test_publish_ota.py
+          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_sup_ota.cpp libraries/SueloCore/src/services/OtaManifest.cpp -o /tmp/sup-ota-test
+          /tmp/sup-ota-test
+          python3 tests/host/test_sup_publish.py
 
       - name: Test cooperative HTTP body decoder
         run: |
@@ -103,7 +107,7 @@ jobs:
           cat build/${{ matrix.app }}/size-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prepare OTA publication files
-        if: matrix.app != 'PowerMonitor'
+        if: matrix.app != 'PMON'
         run: python3 tools/make_ota_manifest.py ${{ matrix.app }} build/${{ matrix.app }}
 
       - name: Save compiled firmware

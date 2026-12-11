@@ -2,8 +2,8 @@
 from pathlib import Path
 import hashlib, re, shutil, sys
 app=sys.argv[1]; folder=Path(sys.argv[2])
-if app not in ('AWG1','AWG2'): raise SystemExit('Only AWG1/AWG2 support this release')
-config=Path('libraries/SueloCore/src/config/OTAConfig.h').read_text()
+if app not in ('AWG1','AWG2','SUP1'): raise SystemExit('Unsupported OTA device')
+config=Path('apps/SUP1/SupVersion.h' if app=='SUP1' else 'libraries/SueloCore/src/config/OTAConfig.h').read_text()
 version=re.search(r'VERSION\[\]="([A-Za-z0-9._-]+)"',config).group(1)
 build=int(re.search(r'BUILD=(\d+)',config).group(1))
 for p in Path('.').rglob('PrivateConfig.h'):

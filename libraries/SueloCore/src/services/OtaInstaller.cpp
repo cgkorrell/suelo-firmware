@@ -32,7 +32,8 @@ private:
 };
 }
 bool OtaInstaller::begin(){return xTaskCreatePinnedToCore(entry,"suelo-ota-write",8192,this,tskIDLE_PRIORITY,&task,0)==pdPASS;}
-bool OtaInstaller::start(const OtaManifest& m){if(!task||state()!=IDLE||!allowed()||m.build<=OTAConfig::BUILD)return false;candidate=m;written.store(0);error.store(0);phase.store(WAITING);xTaskNotifyGive(task);return true;}
+bool OtaInstaller::start(const OtaManifest& m){return start(m,OTAConfig::BUILD);}
+bool OtaInstaller::start(const OtaManifest& m,uint32_t currentBuild){if(!task||state()!=IDLE||!allowed()||m.build<=currentBuild)return false;candidate=m;written.store(0);error.store(0);phase.store(WAITING);xTaskNotifyGive(task);return true;}
 void OtaInstaller::entry(void* p){static_cast<OtaInstaller*>(p)->run();}
 void OtaInstaller::run(){for(;;){
  ulTaskNotifyTake(pdTRUE,portMAX_DELAY);uint32_t wait=millis();bool lease=false;

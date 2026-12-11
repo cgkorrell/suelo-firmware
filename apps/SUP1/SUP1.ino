@@ -1,4 +1,4 @@
-/* SUELO SUP1 v0.4.0 | build 40001 | supervised bench qualification
+/* SUELO SUP1 | supervised bench qualification
  * ESP32 Dev Module, Arduino-ESP32 3.3.x; PubSubClient 2.8
  * Outputs GPIO21/25: active HIGH relay interface; external inactive bias required.
  * No automatic resets. No AWG compressor commands. Reset is not an emergency stop.
@@ -15,11 +15,23 @@
 #include <time.h>
 #include <atomic>
 #include "broker_ca.h"
+#include "SupVersion.h"
+#include "SupOtaPolicy.h"
+#include <services/OtaPollService.h>
+#include <services/OtaInstaller.h>
+#include <services/HttpsTransport.h>
+#include <esp_ota_ops.h>
 
-constexpr char VERSION[] = "0.4.0";
-constexpr unsigned BUILD = 40001;
+suelo::OtaPollService otaPoll;
+suelo::OtaInstaller otaInstaller;
+bool otaReady=false, otaAuto=false, otaStorageOK=true, otaInstalling=false;
+bool otaBootPending=false, otaLatched=false, otaRequested=false;
+uint32_t otaTarget=0, otaRequestAt=0, otaCheckBefore=0, otaLastAuto=0;
+constexpr uint32_t OTA_REQUEST_MS=90000;
+
 constexpr gpio_num_t PINS[] = {GPIO_NUM_21, GPIO_NUM_25};
 constexpr gpio_num_t FB[] = {GPIO_NUM_32, GPIO_NUM_33};
+constexpr bool FB_NC[] = {true, true}; // Both channels use NC feedback
 constexpr uint32_t SETTLE_MS=50, DEBOUNCE_MS=5;
 bool feedbackFault=false, releasing=false, cycleBad=false;
 bool rawClosed[2]={false,false}, stableClosed[2]={false,false};
@@ -71,6 +83,9 @@ char lastEvent[160] = "BOOT: outputs inactive";
 bool eventPending = false;
 char line[256]; size_t lineLen = 0; bool lineOverflow = false;
 
+bool otaBlocked(){return supota::resetBlocked(otaInstalling,otaBootPending,otaLatched,otaStorageOK);}
+bool feedbackActive(int ch) { return gpio_get_level(FB[ch]) == (FB_NC[ch] ? 1 : 0); }
+const char* feedbackMode(int ch) { return FB_NC[ch] ? "NC" : "NO"; }
 bool savePolicy() {
   if(!prefs.begin("sup1",false)) { storageOK=false; return false; }
   size_t n=prefs.putBytes("policy",&policy,sizeof(policy)); prefs.end();
@@ -108,11 +123,11 @@ void latchFeedback(const char* reason, int ch) {
 void sampleFeedback() {
   uint32_t now=millis();
   for(int i=0;i<2;i++) {
-    bool raw=gpio_get_level(FB[i])==0;
+    bool raw=feedbackActive(i);
     if(raw!=rawClosed[i]) { rawClosed[i]=raw; rawAt[i]=now; }
     if(raw!=stableClosed[i] && elapsed(rawAt[i],DEBOUNCE_MS)) {
       stableClosed[i]=raw;
-      Serial.printf("[SUP1] %s CONTACT %s\n",TARGETS[i],raw?"CLOSED":"OPEN");
+      Serial.printf("[SUP1] %s CONTACT %s\n",TARGETS[i],raw?"ACTUATED":"RESTING");
       if(i==pulseChannel && !releasing && raw && closeLatency[i]<0) {
         closeLatency[i]=int32_t((esp_timer_get_time()-pulseStartUs)/1000); closedAt=now;
         Serial.printf("[SUP1] %s close_latency_ms=%ld\n",TARGETS[i],(long)closeLatency[i]);
@@ -122,7 +137,7 @@ void sampleFeedback() {
         Serial.printf("[SUP1] %s open_latency_ms=%ld closed_ms=%ld\n",TARGETS[i],(long)openLatency[i],(long)closedDuration[i]);
       }
     }
-    if(i!=pulseChannel && stableClosed[i]) latchFeedback("unexpected_closed",i);
+    if(i!=pulseChannel && stableClosed[i]) latchFeedback("unexpected_actuation",i);
   }
 }
 void finishPulse() {
@@ -134,11 +149,11 @@ void finishPulse() {
   }
   sampleFeedback();
   if(!releasing) {
-    if(esp_timer_get_time()-pulseStartUs>=int64_t(SETTLE_MS)*1000 && !stableClosed[ch]) latchFeedback("failed_to_close_or_hold",ch);
+    if(esp_timer_get_time()-pulseStartUs>=int64_t(SETTLE_MS)*1000 && !stableClosed[ch]) latchFeedback("failed_to_actuate_or_hold",ch);
     return;
   }
   if(!elapsed(releaseAt,SETTLE_MS)) return;
-  if(stableClosed[ch] || rawClosed[ch]) latchFeedback("failed_to_open",ch);
+  if(stableClosed[ch] || rawClosed[ch]) latchFeedback("failed_to_return_to_rest",ch);
   if(closeLatency[ch]<0 || openLatency[ch]<0) latchFeedback("missing_transition",ch);
   pulseChannel=-1; releasing=false; lastPulseEnd=millis(); hasPulsed=true;
   resetCount[ch]++;
@@ -148,10 +163,11 @@ void finishPulse() {
   char msg[150]; snprintf(msg,sizeof(msg),"[SUP1] RESET_PULSE_COMPLETE target=%s result=%s close_ms=%ld open_ms=%ld target_boot=UNVERIFIED",TARGETS[ch],cycleBad?"FAIL":"PASS",(long)closeLatency[ch],(long)openLatency[ch]); event(msg);
 }
 const char* pulseBlocker() {
+  if (otaBlocked()) return "ota_interlock";
   if (!storageOK) return "storage_fault";
   if (!elapsed(bootAt,STARTUP_MS)) return "startup_delay";
   if (!hardwareOK) return "hardware_init_failed";
-  if (feedbackFault || gpio_get_level(FB[0])==0 || gpio_get_level(FB[1])==0) return "feedback_fault_or_contact_closed";
+  if (feedbackFault || feedbackActive(0) || feedbackActive(1)) return "feedback_fault_or_not_resting";
   if (!armed) return "disarmed";
   if (pulseChannel>=0) return "busy";
   if (hasPulsed && !elapsed(lastPulseEnd,COOLDOWN_MS)) return "cooldown";
@@ -159,6 +175,7 @@ const char* pulseBlocker() {
 }
 bool startPulse(int ch, const char* source) {
   if (ch<0 || ch>1) return false;
+  if (ch==0) { Serial.println("RESET_REJECT reason=awg1_service_lock"); return false; }
   if (const char* why=pulseBlocker()) { Serial.printf("RESET_REJECT reason=%s\n",why); return false; }
   invalidateToken(); outputsOff();
   policy.inFlight=ch+1;
@@ -173,13 +190,138 @@ bool startPulse(int ch, const char* source) {
   char msg[100]; snprintf(msg,sizeof(msg),"RESET_PULSE_BEGIN target=%s source=%s duration_ms=%lu",TARGETS[ch],source,(unsigned long)PULSE_MS); event(msg);
   return true;
 }
+bool otaOnline(){return WiFi.status()==WL_CONNECTED;}
+// SUP1 owns Wi-Fi and SNTP; the shared poller must not start another Wi-Fi worker.
+bool otaClock(){return clockValid();}
+bool otaSafe(){
+  return supota::safe({hardwareOK,storageOK,otaStorageOK,feedbackFault,pulseChannel>=0,policy.inFlight!=0,
+    !rawClosed[0]&&!rawClosed[1]&&!stableClosed[0]&&!stableClosed[1]&&!feedbackActive(0)&&!feedbackActive(1),
+    !configDirty,maintenance,rebootPending,elapsed(bootAt,STARTUP_MS)});
+}
+bool otaSaveTarget(uint32_t target){
+  Preferences p;bool ok=p.begin("ota_SUP1",false);
+  if(ok){ok=p.putUInt("target",target)==sizeof(uint32_t);p.end();}
+  if(ok)otaTarget=target;else otaStorageOK=false;
+  return ok;
+}
+bool otaSaveAuto(bool on){
+  Preferences p;bool ok=p.begin("ota_SUP1",false);
+  if(ok){ok=p.putBool("auto",on)==1;p.end();}
+  if(ok)otaAuto=on;
+  return ok;
+}
+void otaRestore(){
+  Preferences p;
+  if(!p.begin("ota_SUP1",false)){otaStorageOK=false;return;}
+  otaTarget=p.getUInt("target",0);otaAuto=p.getBool("auto",false);p.end();
+  if(otaTarget){otaBootPending=otaTarget==BUILD;otaLatched=!otaBootPending;}
+  if(otaLatched)event("OTA_INTERRUPTED; local ota acknowledge required");
+  if(otaBootPending)event("OTA_BOOT_PENDING; outputs disabled until health check");
+}
+const char* otaState(){
+  if(!otaStorageOK)return "STORAGE_FAULT";
+  if(otaLatched)return "FAILED_LATCHED";
+  if(otaBootPending)return "BOOT_PENDING";
+  if(otaInstalling)return "INSTALLING";
+  if(otaRequested)return "CHECK_REQUESTED";
+  return otaReady?"IDLE":"UNAVAILABLE";
+}
+void otaFields(char* out,size_t cap){
+  const auto* running=esp_ota_get_running_partition();const auto* next=esp_ota_get_next_update_partition(nullptr);
+  esp_ota_img_states_t imageState=ESP_OTA_IMG_UNDEFINED;
+  esp_err_t stateResult=running?esp_ota_get_state_partition(running,&imageState):ESP_ERR_INVALID_STATE;
+  snprintf(out,cap,"ota_state=%s ota_auto=%d ota_poll=%d ota_manifest_state=%u ota_candidate=%lu ota_http=%d ota_target=%lu ota_phase=%d ota_error=%d ota_bytes=%lu ota_running=%s ota_next=%s ota_slot=%lu ota_image_state=%d ota_flash=%lu",otaState(),otaAuto,otaPoll.enabled(),unsigned(otaPoll.stateCode()),(unsigned long)otaPoll.candidateBuild(),otaPoll.lastHttp(),(unsigned long)otaTarget,int(otaInstaller.state()),otaInstaller.lastError(),(unsigned long)otaInstaller.bytesWritten(),running?running->label:"NONE",next?next->label:"NONE",(unsigned long)(next?next->size:0),stateResult==ESP_OK?int(imageState):-1,(unsigned long)ESP.getFlashChipSize());
+}
+void otaStatus(bool remote){
+  char fields[400];otaFields(fields,sizeof fields);
+  char msg[500];snprintf(msg,sizeof msg,"DEVICE=SUP1 VERSION=%s BUILD=%u %s",VERSION,BUILD,fields);
+  if(remote){if(!mqtt.publish(TOPIC_DIAG,msg,false))Serial.println("OTA DIAG publish failed");}
+  else{Serial.println(msg);otaPoll.printStatus();otaInstaller.status();}
+}
+void otaFail(const char* why){
+  otaInstaller.permit(false);otaInstalling=false;otaLatched=true;otaRequested=false;
+  armed=false;remoteEnabled=false;autoPending=false;outputsOff();invalidateToken();
+  otaPoll.enable(true);char msg[150];snprintf(msg,sizeof msg,"OTA_FAILED reason=%s error=%d; local ota acknowledge required",why,otaInstaller.lastError());event(msg);
+}
+void otaStart(const suelo::OtaManifest& m){
+  if(!otaSafe()||otaBlocked()||!otaReady||otaInstaller.state()!=suelo::OtaInstaller::IDLE||!otaOnline()||!otaClock()||!mqttReady||strcmp(m.target,"SUP1")||m.build<=BUILD){event("OTA_REJECT interlock or invalid candidate");return;}
+  // Persist intent before writing inactive slot. Do not change the existing reset policy.
+  armed=false;remoteEnabled=false;autoPending=false;invalidateToken();outputsOff();
+  if(!otaSaveTarget(m.build)){otaFail("journal_write");return;}
+  otaInstalling=true;otaPoll.enable(false);otaInstaller.permit(true);
+  if(!otaInstaller.start(m,BUILD)){otaFail("start");return;}
+  char msg[120];snprintf(msg,sizeof msg,"OTA_DOWNLOAD_BEGIN target=SUP1 build=%lu; reset outputs inhibited",(unsigned long)m.build);event(msg);
+}
+void serviceOta(){
+  if(otaBootPending){
+    if(otaReady&&otaSafe()&&otaOnline()&&otaClock()&&mqttReady&&mqtt.connected()){
+      const auto* running=esp_ota_get_running_partition();esp_ota_img_states_t st;
+      if(running&&esp_ota_get_state_partition(running,&st)==ESP_OK&&st==ESP_OTA_IMG_PENDING_VERIFY){
+        if(esp_ota_mark_app_valid_cancel_rollback()!=ESP_OK){otaBootPending=false;otaFail("boot_confirm");return;}
+      }
+      if(!otaSaveTarget(0)){otaBootPending=false;otaFail("boot_journal_clear");return;}
+      otaBootPending=false;autoPending=policy.mask!=0;event("OTA_BOOT_PASS; startup checks passed");
+    }
+    return;
+  }
+  if(otaInstalling){
+    outputsOff();
+    if(!otaSafe()||!otaOnline())otaInstaller.permit(false);
+    auto state=otaInstaller.state();
+    if(state==suelo::OtaInstaller::FAILED){otaFail("download_or_verify");return;}
+    if(state==suelo::OtaInstaller::VERIFIED){
+      if(!otaSafe()||!otaInstaller.allowed()||!otaInstaller.activate()){otaFail("activation");return;}
+      event("OTA_VERIFY_PASS; OTA_RESTART");
+      if(mqttReady&&mqtt.connected()){mqtt.publish(TOPIC_EVENT,lastEvent,false);mqtt.publish(TOPIC_AVAIL,"offline",true);mqtt.disconnect();tls.stop();}
+      Serial.flush();ESP.restart();
+    }
+    return;
+  }
+  if(otaBlocked()||!otaReady)return;
+  suelo::OtaManifest m;
+  if(otaRequested){
+    if(elapsed(otaRequestAt,OTA_REQUEST_MS)){otaRequested=false;event("OTA_CHECK_TIMEOUT");return;}
+    if(otaPoll.completedChecks()==otaCheckBefore||otaPoll.stateCode()==1)return;
+    otaRequested=false;
+    if(otaPoll.newer(m))otaStart(m);else event(otaPoll.stateCode()==5?"OTA_CHECK_FAILED":"OTA_NO_NEWER_BUILD");
+    return;
+  }
+  if(otaAuto&&otaPoll.enabled()&&elapsed(otaLastAuto,5000)){
+    otaLastAuto=millis();if(otaSafe()&&otaOnline()&&otaClock()&&mqttReady&&otaPoll.newer(m))otaStart(m);
+  }
+}
+bool otaCommand(const String& s,bool remote){
+  if(!s.startsWith("ota "))return false;
+  if(s=="ota status"){otaStatus(remote);return true;}
+  if(s=="ota check"||s=="ota update"){
+    if(!otaReady||otaBlocked()||otaRequested){event("OTA_REJECT unavailable, busy or fault latched");return true;}
+    if(s=="ota update"&&!otaSafe()){event("OTA_REJECT interlock");return true;}
+    otaCheckBefore=otaPoll.completedChecks();
+    if(!otaPoll.check()){event("OTA_CHECK_REJECT unavailable");return true;}
+    if(s=="ota update"){otaRequested=true;otaRequestAt=millis();}
+    event(s=="ota update"?"OTA_UPDATE_REQUESTED":"OTA_CHECK_REQUESTED");return true;
+  }
+  // Keep persistent policy changes and failure acknowledgement local.
+  if(remote){rejectRemote("ota_local_only_command");return true;}
+  if(otaInstalling||otaBootPending||otaRequested){Serial.println("OTA_REJECT busy");return true;}
+  if(s=="ota auto on"||s=="ota auto off"){
+    Serial.println(otaSaveAuto(s.endsWith("on"))?"OTA auto preference saved":"OTA auto preference save failed");return true;
+  }
+  if(s=="ota on"||s=="ota off"){otaPoll.enable(s.endsWith("on"));Serial.println("OTA polling preference changed for this boot");return true;}
+  if(s=="ota acknowledge"){
+    if(!otaLatched||!otaSafe()||armed||remoteEnabled){Serial.println("OTA_ACK_REJECT");return true;}
+    if(!otaSaveTarget(0)){Serial.println("OTA_ACK storage failure");return true;}
+    otaInstaller.clear();otaLatched=false;autoPending=false;event("OTA_ACK; still disarmed; explicit arm or reboot required");return true;
+  }
+  Serial.println("Unknown OTA command");return true;
+}
 void printStatus() {
   char utc[32]="UNSYNCED"; if(clockValid()) { time_t now=time(nullptr); struct tm t; gmtime_r(&now,&t); strftime(utc,sizeof(utc),"%FT%TZ",&t); }
   Serial.println("===== SUP1 DIAGNOSTICS BEGIN =====");
   Serial.printf("DEVICE=SUP1 VERSION=%s BUILD=%u RESET=%d UPTIME_MS=%lu\n",VERSION,BUILD,int(esp_reset_reason()),(unsigned long)(esp_timer_get_time()/1000));
   Serial.printf("RELAY awg1_gpio=21 awg2_gpio=25 active=%d hardware_ok=%d armed=%d active_target=%s pulse_ms=%lu cooldown_ms=%lu\n",ACTIVE,hardwareOK,armed,pulseChannel<0?"NONE":TARGETS[pulseChannel],(unsigned long)PULSE_MS,(unsigned long)COOLDOWN_MS);
-  Serial.printf("FEEDBACK fault_latched=%d settle_ms=%lu debounce_ms=%lu\n",feedbackFault,(unsigned long)SETTLE_MS,(unsigned long)DEBOUNCE_MS);
-  for(int i=0;i<2;i++) Serial.printf("CONTACT target=%s gpio=%d commanded=%s raw=%s stable=%s passed=%lu failed=%lu close_ms=%ld open_ms=%ld closed_ms=%ld\n",TARGETS[i],int(FB[i]),pulseChannel==i&&!releasing?"ON":"OFF",gpio_get_level(FB[i])==0?"CLOSED":"OPEN",stableClosed[i]?"CLOSED":"OPEN",(unsigned long)passed[i],(unsigned long)failed[i],(long)closeLatency[i],(long)openLatency[i],(long)closedDuration[i]);
+  Serial.printf("FEEDBACK awg1_service_lock=1 fault_latched=%d settle_ms=%lu debounce_ms=%lu\n",feedbackFault,(unsigned long)SETTLE_MS,(unsigned long)DEBOUNCE_MS);
+  for(int i=0;i<2;i++) Serial.printf("CONTACT target=%s gpio=%d mode=%s level=%d commanded=%s raw=%s stable=%s passed=%lu failed=%lu close_ms=%ld open_ms=%ld closed_ms=%ld\n",TARGETS[i],int(FB[i]),feedbackMode(i),gpio_get_level(FB[i]),pulseChannel==i&&!releasing?"ON":"OFF",feedbackActive(i)?"ACTUATED":"RESTING",stableClosed[i]?"ACTUATED":"RESTING",(unsigned long)passed[i],(unsigned long)failed[i],(long)closeLatency[i],(long)openLatency[i],(long)closedDuration[i]);
   Serial.printf("RESET_COUNT AWG1=%lu AWG2=%lu remote_rejected=%lu\n",(unsigned long)resetCount[0],(unsigned long)resetCount[1],(unsigned long)remoteRejected);
   Serial.printf("WIFI configured=%d connected=%d IP=%s RSSI=%d attempts=%lu\n",wifiConfigured(),WiFi.status()==WL_CONNECTED,WiFi.localIP().toString().c_str(),WiFi.status()==WL_CONNECTED?WiFi.RSSI():0,(unsigned long)wifiAttempts);
   Serial.printf("TIME UTC=%s valid=%d\n",utc,clockValid());
@@ -188,12 +330,14 @@ void printStatus() {
   Serial.printf("CONFIG staged_changes=%d; credentials not displayed\n",configDirty);
   Serial.printf("MEM heap=%u min_heap=%u\n",ESP.getFreeHeap(),ESP.getMinFreeHeap());
   Serial.printf("MAINTENANCE enabled=%d wifi_drops=%lu mqtt_drops=%lu\n",maintenance,(unsigned long)wifiDrops,(unsigned long)mqttDrops);
+  otaStatus(false);
   Serial.printf("LAST_EVENT %s\n",lastEvent); Serial.println("===== SUP1 DIAGNOSTICS END =====");
 }
 void help() {
   Serial.println("Commands: help | version | status | diag | arm | disarm | reset awg1 | reset awg2 | remote on | remote off");
   Serial.println("wifi ssid VALUE | wifi password VALUE | mqtt host VALUE | mqtt user VALUE | mqtt password VALUE");
   Serial.println("config save | config cancel | config clear | reboot | maintenance on | maintenance off");
+  Serial.println("ota status | ota check | ota update | ota on | ota off | ota auto on | ota auto off | ota acknowledge");
   Serial.println("Config applies on reboot. Persistent remote policy is opt-in. policy awg2 | policy awg1 | policy both | policy off | fault clear (local, disarmed).");
 }
 bool stageValue(const String& s,const char* prefix,char* dest,size_t cap,bool allowEmpty) {
@@ -206,7 +350,9 @@ void serialCommand(const String& s) {
   if(s=="help") { help(); return; }
   if(s=="version") { Serial.printf("DEVICE=SUP1 VERSION=%s BUILD=%u\n",VERSION,BUILD); return; }
   if(s=="status" || s=="diag") { printStatus(); return; }
-  if(s=="arm") { if(!hardwareOK || !storageOK || feedbackFault || !elapsed(bootAt,STARTUP_MS) || gpio_get_level(FB[0])==0 || gpio_get_level(FB[1])==0) { Serial.println("ARM_REJECT hardware or contact error"); return; } maintenance=false; invalidateToken(); armed=true; statusDirty=true; Serial.println("RESET ARMED for this boot"); return; }
+  if(otaCommand(s,false))return;
+  if(otaBlocked()&&s!="disarm"&&s!="remote off"&&!(s=="fault clear"&&!otaInstalling)){Serial.println("COMMAND_REJECT ota_interlock");return;}
+  if(s=="arm") { if(!hardwareOK || !storageOK || feedbackFault || !elapsed(bootAt,STARTUP_MS) || feedbackActive(0) || feedbackActive(1)) { Serial.println("ARM_REJECT hardware or contact error"); return; } maintenance=false; invalidateToken(); armed=true; statusDirty=true; Serial.println("RESET ARMED for this boot"); return; }
   if(s=="disarm") { autoPending=false; armed=false; remoteEnabled=false; invalidateToken(); Serial.println("DISARMED; any active one-second pulse will finish"); return; }
   if(s=="remote off") { autoPending=false; remoteEnabled=false; invalidateToken(); Serial.println("REMOTE OFF"); return; }
   if(s=="remote on") {
@@ -217,11 +363,12 @@ void serialCommand(const String& s) {
   if(armed || pulseChannel>=0) { Serial.println("CONFIG/REBOOT requires disarm and no active pulse"); return; }
   if(s=="policy off" || s=="policy awg1" || s=="policy awg2" || s=="policy both") {
     autoPending=false; maintenance=false; remoteEnabled=false; invalidateToken();
-    policy.mask=s=="policy off"?0:s=="policy awg1"?1:s=="policy awg2"?2:3;
+    if(s=="policy awg1" || s=="policy both") { Serial.println("POLICY_REJECT awg1_service_lock"); return; }
+    policy.mask=s=="policy awg2"?2:0;
     Serial.println(savePolicy()?"POLICY saved; reboot to auto-enable or arm and remote on locally":"POLICY save failed"); return;
   }
   if(s=="fault clear") {
-    if(!hardwareOK || !storageOK || rawClosed[0] || rawClosed[1] || stableClosed[0] || stableClosed[1] || gpio_get_level(FB[0])==0 || gpio_get_level(FB[1])==0) { Serial.println("FAULT_CLEAR_REJECT"); return; }
+    if(!hardwareOK || !storageOK || rawClosed[0] || rawClosed[1] || stableClosed[0] || stableClosed[1] || feedbackActive(0) || feedbackActive(1)) { Serial.println("FAULT_CLEAR_REJECT"); return; }
     policy.fault=0; policy.inFlight=0; policy.mask=0; policy.reason[0]=0; autoPending=false;
     if(savePolicy()) { feedbackFault=false; Serial.println("FAULT cleared; policy OFF; requalify before enabling"); } return;
   }
@@ -268,13 +415,15 @@ void handleRemote() {
   if(!commandPending) return;
   commandPending=false;
   if(mqttReady && mqtt.connected() && WiFi.status()==WL_CONNECTED && clockValid()) {
+    if(otaCommand(String(pending),true))return;
     if(strcmp(pending,"diag")==0 || strcmp(pending,"status")==0 || strcmp(pending,"version")==0) {
       char d[768];
-      snprintf(d,sizeof(d),"device=SUP1 version=%s build=%u uptime_s=%llu reset_reason=%d heap=%u min_heap=%u rssi=%d wifi_attempts=%lu mqtt_attempts=%lu wifi_drops=%lu mqtt_drops=%lu armed=%d remote=%d maintenance=%d mask=%lu fault=%d storage_ok=%d contact1=%s contact2=%s lifetime_awg1=%lu lifetime_awg2=%lu lifetime_fail1=%lu lifetime_fail2=%lu in_flight=%lu",VERSION,BUILD,(unsigned long long)(esp_timer_get_time()/1000000),int(esp_reset_reason()),ESP.getFreeHeap(),ESP.getMinFreeHeap(),WiFi.RSSI(),(unsigned long)wifiAttempts,(unsigned long)mqttAttempts,(unsigned long)wifiDrops,(unsigned long)mqttDrops,armed,remoteEnabled,maintenance,(unsigned long)policy.mask,feedbackFault,storageOK,stableClosed[0]?"CLOSED":"OPEN",stableClosed[1]?"CLOSED":"OPEN",(unsigned long)policy.counts[0],(unsigned long)policy.counts[1],(unsigned long)policy.failures[0],(unsigned long)policy.failures[1],(unsigned long)policy.inFlight);
-      if(!mqtt.publish(TOPIC_DIAG,d,false)) Serial.println("DIAG publish failed"); return;
+      snprintf(d,sizeof(d),"device=SUP1 version=%s build=%u uptime_s=%llu reset_reason=%d heap=%u min_heap=%u rssi=%d wifi_attempts=%lu mqtt_attempts=%lu wifi_drops=%lu mqtt_drops=%lu armed=%d remote=%d maintenance=%d mask=%lu fault=%d storage_ok=%d fb1=NC fb2=NC awg1_service_lock=1 contact1=%s contact2=%s lifetime_awg1=%lu lifetime_awg2=%lu lifetime_fail1=%lu lifetime_fail2=%lu in_flight=%lu",VERSION,BUILD,(unsigned long long)(esp_timer_get_time()/1000000),int(esp_reset_reason()),ESP.getFreeHeap(),ESP.getMinFreeHeap(),WiFi.RSSI(),(unsigned long)wifiAttempts,(unsigned long)mqttAttempts,(unsigned long)wifiDrops,(unsigned long)mqttDrops,armed,remoteEnabled,maintenance,(unsigned long)policy.mask,feedbackFault,storageOK,stableClosed[0]?"ACTUATED":"RESTING",stableClosed[1]?"ACTUATED":"RESTING",(unsigned long)policy.counts[0],(unsigned long)policy.counts[1],(unsigned long)policy.failures[0],(unsigned long)policy.failures[1],(unsigned long)policy.inFlight);
+      if(!mqtt.publish(TOPIC_DIAG,d,false)) Serial.println("DIAG publish failed");
+      otaStatus(true);return;
     }
     if(strncmp(pending,"reboot ",7)==0) {
-      if(!maintenance || armed || remoteEnabled || autoPending || policy.mask || feedbackFault || !storageOK || !hardwareOK || configDirty || pulseChannel>=0 || policy.inFlight || !elapsed(bootAt,STARTUP_MS) || gpio_get_level(FB[0])==0 || gpio_get_level(FB[1])==0) { rejectRemote("maintenance_interlock"); return; }
+      if(otaBlocked() || !maintenance || armed || remoteEnabled || autoPending || policy.mask || feedbackFault || !storageOK || !hardwareOK || configDirty || pulseChannel>=0 || policy.inFlight || !elapsed(bootAt,STARTUP_MS) || feedbackActive(0) || feedbackActive(1)) { rejectRemote("maintenance_interlock"); return; }
       if(!nonce[0] || elapsed(nonceAt,TOKEN_MS) || strcmp(pending+7,nonce)!=0) { rejectRemote("invalid_maintenance_token"); return; }
       invalidateToken(); maintenance=false; outputsOff(); event("REMOTE_REBOOT accepted"); rebootPending=true; return;
     }
@@ -284,7 +433,7 @@ void handleRemote() {
   int ch=-1; char expected[80];
   for(int i=0;i<2;i++) { snprintf(expected,sizeof(expected),"reset %s %s",TARGETS[i],nonce); if(strcmp(pending,expected)==0) ch=i; }
   if(ch<0) { rejectRemote("invalid_command_or_token"); return; }
-  if(!(policy.mask & (1u<<ch))) { rejectRemote("target_not_allowed"); return; }
+  if(ch==0 || !(policy.mask & (1u<<ch))) { rejectRemote("target_not_allowed"); return; }
   if(const char* why=pulseBlocker()) { rejectRemote(why); return; }
   // Consume token before energizing. It cannot be reused even if acknowledgement is lost.
   invalidateToken();
@@ -293,7 +442,7 @@ void handleRemote() {
 void publishUpdates() {
   if(!mqttReady || !mqtt.connected()) return;
   if(remoteEnabled && armed && clockValid() && policy.mask && !pulseBlocker()) { if(!nonce[0] || elapsed(nonceAt,TOKEN_MS)) newToken(); }
-  else if(maintenance && !armed && !remoteEnabled && !autoPending && !policy.mask && storageOK && hardwareOK && !feedbackFault && !configDirty && !policy.inFlight && elapsed(bootAt,STARTUP_MS) && clockValid() && !rawClosed[0] && !rawClosed[1]) { if(!nonce[0] || elapsed(nonceAt,TOKEN_MS)) newToken(); }
+  else if(!otaBlocked() && maintenance && !armed && !remoteEnabled && !autoPending && !policy.mask && storageOK && hardwareOK && !feedbackFault && !configDirty && !policy.inFlight && elapsed(bootAt,STARTUP_MS) && clockValid() && !rawClosed[0] && !rawClosed[1]) { if(!nonce[0] || elapsed(nonceAt,TOKEN_MS)) newToken(); }
   else if(nonce[0]) invalidateToken();
   if(eventPending) { if(mqtt.publish(TOPIC_EVENT,lastEvent,false)) eventPending=false; }
   if((statusDirty || elapsed(lastStatus,STATUS_MS)) && (!statusAttempted || elapsed(lastStatusTry,1000))) {
@@ -301,6 +450,7 @@ void publishUpdates() {
     const char* why=pulseBlocker(); char data[800];
     uint32_t age=uint32_t(millis()-nonceAt); unsigned long ttl=nonce[0]&&age<TOKEN_MS ? (TOKEN_MS-age)/1000 : 0;
     snprintf(data,sizeof(data),"device=SUP1 version=%s build=%u armed=%d remote=%d ready=%d blocked=%s token=%s ttl_s=%lu awg1_resets=%lu awg2_resets=%lu rejected=%lu mask=%lu fault=%d lifetime_awg1=%lu lifetime_awg2=%lu storage_ok=%d maintenance=%d uptime_s=%llu heap=%u rssi=%d wifi_drops=%lu mqtt_drops=%lu last=%s",VERSION,BUILD,armed,remoteEnabled,!why&&remoteEnabled&&clockValid()&&nonce[0]&&policy.mask,why?why:"NONE",nonce[0]?nonce:"NONE",ttl,(unsigned long)resetCount[0],(unsigned long)resetCount[1],(unsigned long)remoteRejected,(unsigned long)policy.mask,feedbackFault,(unsigned long)policy.counts[0],(unsigned long)policy.counts[1],storageOK,maintenance,(unsigned long long)(esp_timer_get_time()/1000000),ESP.getFreeHeap(),WiFi.RSSI(),(unsigned long)wifiDrops,(unsigned long)mqttDrops,lastEvent);
+    size_t used=strlen(data);snprintf(data+used,sizeof(data)-used," ota_state=%s ota_auto=%d ota_candidate=%lu",otaState(),otaAuto,(unsigned long)otaPoll.candidateBuild());
     if(mqtt.publish(TOPIC_STATUS,data,true)) { statusDirty=false; lastStatus=millis(); }
   }
 }
@@ -346,7 +496,7 @@ void setup() {
   esp_timer_create_args_t args{}; args.callback=pulseExpired; args.name="sup_reset";
   if(esp_timer_create(&args,&pulseTimer)!=ESP_OK) hardwareOK=false;
   Serial.begin(115200);
-  for(int i=0;i<2;i++) { pinMode(int(FB[i]),INPUT_PULLUP); rawClosed[i]=stableClosed[i]=gpio_get_level(FB[i])==0; rawAt[i]=millis(); }
+  for(int i=0;i<2;i++) { pinMode(int(FB[i]),INPUT_PULLUP); rawClosed[i]=stableClosed[i]=feedbackActive(i); rawAt[i]=millis(); }
   if(prefs.begin("sup1",true)) {
     if(prefs.getBytesLength("cfg")==sizeof(cfg)) prefs.getBytes("cfg",&cfg,sizeof(cfg));
     size_t n=prefs.getBytesLength("policy");
@@ -356,6 +506,7 @@ void setup() {
   policy.reason[sizeof(policy.reason)-1]=0;
   if(policy.magic!=0x53555033 || policy.mask>3 || policy.inFlight>2) storageOK=false;
   if(policy.inFlight) { policy.fault=1; snprintf(policy.reason,sizeof(policy.reason),"interrupted reset; inspect target"); if(storageOK) savePolicy(); }
+  if(storageOK && (policy.mask & 1u)) { policy.mask &= 2u; savePolicy(); }
   feedbackFault=policy.fault!=0; sampleFeedback();
   autoPending=storageOK && !feedbackFault && policy.mask!=0;
   if(cfg.magic!=CONFIG_MAGIC) cfg=Config{};
@@ -365,6 +516,10 @@ void setup() {
   WiFi.persistent(false); WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(false);
   mqtt.setServer(cfg.host,8883); mqtt.setCallback(onMessage); mqtt.setKeepAlive(30); mqtt.setSocketTimeout(5);
   if(!mqtt.setBufferSize(1024)) { hardwareOK=false; Serial.println("MQTT buffer allocation failed; reset disabled"); }
+  otaRestore();
+  if(otaBlocked())autoPending=false;
+  otaReady=suelo::HttpsTransport::begin()&&otaPoll.begin("SUP1",VERSION,BUILD,otaOnline,otaClock)&&otaInstaller.begin();
+  if(!otaReady)Serial.println("OTA unavailable; verify dual application partition scheme and heap");
   Serial.printf("\nSUELO SUP1 | %s | build=%u | BENCH QUALIFICATION\n",VERSION,BUILD);
   Serial.println("RESET OUTPUTS INACTIVE; startup guard; no automatic target resets"); help(); printStatus();
 }
@@ -373,7 +528,8 @@ void loop() {
   // Timer task independently releases the output even if the Arduino loop stalls.
   if(pulseChannel>=0) { delay(1); return; }
   serviceSerial();
-  if(autoPending && elapsed(bootAt,STARTUP_MS) && mqttReady && mqtt.connected() && WiFi.status()==WL_CONNECTED && clockValid() && hardwareOK && storageOK && !feedbackFault && !rawClosed[0] && !rawClosed[1]) {
+  serviceOta();
+  if(autoPending && !otaBlocked() && elapsed(bootAt,STARTUP_MS) && mqttReady && mqtt.connected() && WiFi.status()==WL_CONNECTED && clockValid() && hardwareOK && storageOK && !feedbackFault && !rawClosed[0] && !rawClosed[1]) {
     autoPending=false; maintenance=false; armed=true; remoteEnabled=true; invalidateToken(); event("AUTO_ARM persistent policy active");
   }
   if(pulseChannel<0) serviceNetwork();
