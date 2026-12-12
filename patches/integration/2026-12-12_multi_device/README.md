@@ -1,0 +1,17 @@
+# Multi-device monitoring candidate — December 12, 2026
+Extract at C:\Development. Apply from PowerShell with `py C:\Development\patches\integration\2026-12-12_multi_device\apply_package.py`. Source only; no compiled image, credentials, flash erase, OTA publication or control commands included. The installer checks clean feature branch, exact file baselines (LF normalized) and payload hashes. Stop if any mismatch. Commit review and push for all five CI compilation jobs.
+
+## Versions / artifact extraction destinations
+- AWG2 0.6.3 / 60301: builds/AWG2/0.6.3_60301
+- SUP1 0.6.0 / 60001: builds/SUP1/0.6.0_60001
+- HMI1 0.2.2 / 20201: builds/HMI1/0.2.2_20201
+- AWG1 0.6.0 / 60001: builds/AWG1/0.6.0_60001 (COMPILE ONLY, DO NOT FLASH YET)
+- SueloCore 0.8.0. PMON unchanged as an application; do not flash it.
+
+## Staged qualification
+1. AWG2 (COM10 last confirmed), ZAFRO physically disconnected, SUP1 resets disabled. Confirm identity, app0 and 1966080-byte slot. Close monitor; `py ...\flash_app.py --device AWG2 --port COM10 --confirmed-app0 --outputs-isolated`. Verify `version`, `lan status`, `status`; HMI1 20101 should already display extra valid sensor fields; daily water remains unavailable. SUP1 health status should show fresh BUSY. Compare simultaneous measurements. No changes to keys.
+2. SUP1: physically isolate both reset outputs; on existing firmware `disarm`, `remote off`, `watchdog off`, `ota auto off`; confirm policy mask=0 and no pulse, app0 and slot. Use actual COM port with flash script and isolation flag. Confirm retained heartbeat configuration, policy off, relay feedback resting, OTA auto off, AWG1 lock, heap. New local serial command `lan peer 192.168.1.219 KEY` saves HMI peer with a NEW 64-lowercase-hex key. `lan status` to confirm SAVED/bound. On HMI1 `lan SUP1 192.168.1.224 KEY` with same key; `diag`. Do not reuse AWG2 heartbeat key. Existing HMI 20101 can display basic SUP1 status and reset counts.
+3. HMI1 COM9: check identity and app0 slot; flash HMI1 app only using utility. Existing peer config should persist. SUP detail adds target heartbeat state and watchdog flag. Verify AWG2 sensors, SUP1 resets, all navigation, Spanish, no clipping; disconnect a monitoring peer (not a running appliance) and verify stale/recovery. Compare memory minima under comparable load. No reset actions needed.
+4. AWG1: hold migration until defrost fault evidence preserved and machine placed in verified safe service condition. Fault state is volatile; do not use reboot as repair. Existing legacy build and NVS/SD backup must be available. No AWG1 flash utility in this candidate. Once separately authorized and qualified, regular `lan peer IP KEY` and `health peer IP KEY` require confirmed powered-off standby, disarmed control, no jobs; isolated bench provisioning remains AWG2-only. Keep SUP1 AWG1 service lock enabled. No automatic reset or power-on.
+
+All builds remain candidates until full CI and actual hardware validation. Old peer credentials, NVS record names, native actuator logic, safety gates and SD/cloud sampling logic not modified by this patch; migration from deployed AWG1 50005 to current shared core still requires regression testing. SUP1 worker allocation and concurrent MQTT/OTA/heartbeat load require memory and timing testing. HMI style unchanged. No historical or daily production estimates are invented. RSSI reflects controller Wi-Fi, not end-to-end network quality. HMI resets omitted if supervisor storage is not reliable.

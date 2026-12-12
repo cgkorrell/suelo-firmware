@@ -1,0 +1,309 @@
+--- a/apps/AWG1/AWG1.ino
++++ b/apps/AWG1/AWG1.ino
+@@ -3,5 +3,5 @@
+ #include "PinConfig.h"
+ #include "AwgVersion.h"
+ suelo::BenchAWG app;
+-void setup(){Serial.setTxBufferSize(2048);Serial.begin(115200);if(!Pins::VERIFIED){Serial.println("PIN MAP UNVERIFIED; hardware disabled");return;}app.begin({Pins::SDA,Pins::SCL,Pins::JTMP,Pins::JFAN,Pins::HX_DAT,Pins::HX_CLK,Pins::FAN,Pins::TIP,Pins::SD_CS,Pins::SD_CLK,Pins::SD_MOSI,Pins::SD_MISO,Pins::ZAF_TX,Pins::ZAF_RX},"AWG1",AwgVersion::VERSION,AwgVersion::BUILD,false);}
++void setup(){Serial.setTxBufferSize(2048);Serial.begin(115200);if(!Pins::VERIFIED){Serial.println("PIN MAP UNVERIFIED; hardware disabled");return;}app.begin({Pins::SDA,Pins::SCL,Pins::JTMP,Pins::JFAN,Pins::HX_DAT,Pins::HX_CLK,Pins::FAN,Pins::TIP,Pins::SD_CS,Pins::SD_CLK,Pins::SD_MOSI,Pins::SD_MISO,Pins::ZAF_TX,Pins::ZAF_RX},"AWG1",AwgVersion::VERSION,AwgVersion::BUILD,true);}
+ void loop(){if(Pins::VERIFIED)app.update();delay(1);}
+--- a/apps/AWG1/AwgVersion.h
++++ b/apps/AWG1/AwgVersion.h
+@@ -1,6 +1,6 @@
+ #pragma once
+ #include <stdint.h>
+ namespace AwgVersion {
+-constexpr char VERSION[]="0.5.0-rc1-fix4";
+-constexpr uint32_t BUILD=50005;
++constexpr char VERSION[]="0.6.0";
++constexpr uint32_t BUILD=60001;
+ }
+--- a/apps/AWG2/AwgVersion.h
++++ b/apps/AWG2/AwgVersion.h
+@@ -1,6 +1,6 @@
+ #pragma once
+ #include <stdint.h>
+ namespace AwgVersion {
+-constexpr char VERSION[]="0.6.2";
+-constexpr uint32_t BUILD=60201;
++constexpr char VERSION[]="0.6.3";
++constexpr uint32_t BUILD=60301;
+ }
+--- a/apps/HMI1/HMI1.ino
++++ b/apps/HMI1/HMI1.ino
+@@ -140,7 +140,7 @@
+   lineValue(328,205,136,labels[11],MUTED,0);if(s)snprintf(b,sizeof b,"%.20s / %lu",s->version,(unsigned long)s->build);else snprintf(b,sizeof b,"—");lineValue(328,222,136,b,INK,1);}
+  else if(page==POWER){auto s=select(lan.feed[3],cloud[3],now);linkLine(3,12,77,230,now,BG);equipmentLine(247,77,222,s,BG);detailMetric(17,110,134,tr("Battery charge","Carga de batería"),s?s->soc10:INT32_MIN,10,"%");detailMetric(173,110,134,tr("Solar","Solar"),s?s->solarW:INT32_MIN,1,"W");detailMetric(329,110,134,tr("System load","Consumo"),s?s->loadW:INT32_MIN,1,"W");lineValue(12,191,456,tr("Energy totals require PMON telemetry","Totales requieren datos PMON"),MUTED,0,BG);}
+  else if(page==SUP_DETAIL){auto s=select(lan.feed[0],cloud[0],now);linkLine(0,12,77,226,now,BG);equipmentLine(247,77,222,s,BG);snprintf(b,sizeof b,"%s: %s",tr("Fault","Fallo"),!s?"—":s->fault?tr("YES","SÍ"):"NO");lineValue(12,98,210,b,s&&s->fault?BAD:INK,1,BG);snprintf(b,sizeof b,"%s: %s",tr("Remote policy","Política remota"),!s?"—":s->remote?"ON":"OFF");lineValue(240,98,230,b,INK,1,BG);
+-  for(int i=0;i<2;i++){int x=21+i*234;snprintf(b,sizeof b,"AWG%d",i+1);lineValue(x,128,204,b,INK,2);snprintf(b,sizeof b,"%s: %s",tr("Policy","Política"),!s?"—":(s->mask&(1<<i))?"ON":"OFF");lineValue(x,159,204,b,INK,0);if(s&&s->resetValid[i])snprintf(b,sizeof b,"%s: %lu",tr("Lifetime resets","Reinicios totales"),(unsigned long)s->resets[i]);else snprintf(b,sizeof b,"%s: —",tr("Lifetime resets","Reinicios totales"));lineValue(x,181,204,b,MUTED,0);}lineValue(12,232,456,tr("Heartbeat details not in current schema","Sin detalles de latido en el esquema"),MUTED,0,BG);}
++  for(int i=0;i<2;i++){int x=21+i*234;snprintf(b,sizeof b,"AWG%d",i+1);lineValue(x,128,204,b,INK,2);snprintf(b,sizeof b,"%s: %s",tr("Policy","Política"),!s?"—":(s->mask&(1<<i))?"ON":"OFF");lineValue(x,159,204,b,INK,0);if(s&&s->resetValid[i])snprintf(b,sizeof b,"%s: %lu",tr("Lifetime resets","Reinicios totales"),(unsigned long)s->resets[i]);else snprintf(b,sizeof b,"%s: —",tr("Lifetime resets","Reinicios totales"));lineValue(x,181,204,b,MUTED,0);const int h=s?s->hb[i]:-1;const char* label=h==0?tr("Not configured","Sin configurar"):h==1?tr("Waiting / stale","Espera / vencido"):h==2?"OK":h==3?tr("BUSY","OCUPADO"):h==4?tr("Restart request","Solicitud reinicio"):"—";snprintf(b,sizeof b,"%s: %s",tr("Heartbeat","Latido"),label);lineValue(x,200,204,b,h==2?GOOD:h==3||h==1||h==4?WARN:MUTED,0);}snprintf(b,sizeof b,"%s: %s",tr("Watchdog","Vigilancia"),!s||s->watchdog<0?"—":s->watchdog?"ON":"OFF");lineValue(12,232,456,b,MUTED,0,BG);}
+  else if(page==EVENTS){for(unsigned i=0;i<8;i++){if(i<histCount){auto& e=history[(histNext+7-i)%8];snprintf(b,sizeof b,"+%lus %.55s",(unsigned long)(e.at/1000),e.text);}else snprintf(b,sizeof b,"—");lineValue(20,82+i*20,440,b,i<histCount?INK:MUTED,0);}}
+  else if(page==SYSTEM){if(online())snprintf(b,sizeof b,"IP %s  ·  RSSI %ld dBm",WiFi.localIP().toString().c_str(),(long)WiFi.RSSI());else snprintf(b,sizeof b,"IP —  ·  RSSI —");lineValue(20,80,440,b,INK,0);snprintf(b,sizeof b,"Heap %u · min %u · max %lu",ESP.getFreeHeap(),ESP.getMinFreeHeap(),(unsigned long)largest());lineValue(20,98,440,b,INK,0);snprintf(b,sizeof b,"OTA %s · auto %s · MQTT %s",otaState(),otaAuto?"ON":"OFF",!mqttEnabled.load()?"OFF":mqttOnline.load()?"ON":"—");lineValue(20,116,440,b,INK,0);for(int d=0;d<4;d++){auto s=select(lan.feed[d],cloud[d],now);snprintf(b,sizeof b,"%s %s / %lu",names[d],s?s->version:"—",(unsigned long)(s?s->build:0));lineValue(20+(d%2)*225,135+(d/2)*19,216,b,MUTED,0);}snprintf(b,sizeof b,"%s %u%% · %s %us",tr("Brightness","Brillo"),ui.brightness,tr("Sleep","Reposo"),ui.sleep);lineValue(12,228,456,b,MUTED,0,BG);}
+  lcd.endWrite();}
+--- a/apps/HMI1/HmiTelemetry.h
++++ b/apps/HMI1/HmiTelemetry.h
+@@ -9,7 +9,7 @@
+ constexpr const char* names[]={"SUP1","AWG1","AWG2","PMON"};
+ constexpr const char* topics[]={"sup1","awg1","awg2","pmon"};
+ constexpr uint32_t FRESH_MS=45000;
+-struct Sample { bool valid=false; uint32_t uptime=0,build=0,received=0; char version[40]={},state[20]={}; int fault=-1,armed=-1,mask=-1,remote=-1; uint32_t resets[2]={0,0}; bool resetValid[2]={false,false}; int32_t outletTemp10=INT32_MIN,outletRh10=INT32_MIN,dew10=INT32_MIN,evap10=INT32_MIN,comp10=INT32_MIN,earth10=INT32_MIN,hxGrams=INT32_MIN,rssi=INT32_MIN; int32_t temp10=INT32_MIN,rh10=INT32_MIN,waterMl=INT32_MIN,soc10=INT32_MIN,solarW=INT32_MIN,loadW=INT32_MIN; };
++struct Sample { bool valid=false; uint32_t uptime=0,build=0,received=0; char version[40]={},state[20]={}; int fault=-1,armed=-1,mask=-1,remote=-1; uint32_t resets[2]={0,0}; bool resetValid[2]={false,false}; int hb[2]={-1,-1},watchdog=-1; int32_t outletTemp10=INT32_MIN,outletRh10=INT32_MIN,dew10=INT32_MIN,evap10=INT32_MIN,comp10=INT32_MIN,earth10=INT32_MIN,hxGrams=INT32_MIN,rssi=INT32_MIN; int32_t temp10=INT32_MIN,rh10=INT32_MIN,waterMl=INT32_MIN,soc10=INT32_MIN,solarW=INT32_MIN,loadW=INT32_MIN; };
+ inline bool field(const char* b,const char* key,char* out,size_t cap){size_t k=strlen(key);const char* p=b;while(*p){while(*p==' ')++p;const char* e=strchr(p,' ');if(!e)e=p+strlen(p);if(size_t(e-p)>k+1&&!strncmp(p,key,k)&&p[k]=='='){size_t n=e-p-k-1;if(n>=cap)return false;memcpy(out,p+k+1,n);out[n]=0;return true;}p=e;}return false;}
+ inline bool u32(const char* s,uint32_t& v){if(!*s||strlen(s)>10)return false;uint64_t x=0;for(;*s;s++){if(*s<'0'||*s>'9')return false;x=x*10+(*s-'0');if(x>UINT32_MAX)return false;}v=uint32_t(x);return true;}
+ inline bool number(const char* p,const char* key,uint32_t& v){char b[16];return field(p,key,b,sizeof b)&&u32(b,v);}
+@@ -20,7 +20,7 @@
+ // Only allowlisted fields retained: never store raw token, last=, credentials, or arbitrary text.
+ inline bool parse(int d,const char* p,size_t len,uint32_t now,Sample& out){if(d<0||d>=DEVICES||!p||!len||len>850||memchr(p,0,len))return false;char b[851];memcpy(b,p,len);b[len]=0;for(size_t i=0;i<len;i++)if(b[i]<32||b[i]>126)return false;
+  char id[12];Sample s;if(!field(b,"device",id,sizeof id)||strcmp(id,names[d])||!field(b,"version",s.version,sizeof s.version)||!safeWord(s.version)||!number(b,"build",s.build)||!s.build||!number(b,"uptime_s",s.uptime))return false;
+- if(d==0){s.fault=bounded(b,"fault",1);s.armed=bounded(b,"armed",1);s.mask=bounded(b,"mask",3);s.remote=bounded(b,"remote",1);if(s.fault<0||s.armed<0||s.mask<0||s.remote<0)return false;strcpy(s.state,s.fault?"FAULT":s.armed?"ARMED":"DISARMED");s.resetValid[0]=number(b,"lifetime_awg1",s.resets[0]);s.resetValid[1]=number(b,"lifetime_awg2",s.resets[1]);}
++ if(d==0){s.fault=bounded(b,"fault",1);s.armed=bounded(b,"armed",1);s.mask=bounded(b,"mask",3);s.remote=bounded(b,"remote",1);if(s.fault<0||s.armed<0||s.mask<0||s.remote<0)return false;strcpy(s.state,s.fault?"FAULT":s.armed?"ARMED":"DISARMED");s.resetValid[0]=number(b,"lifetime_awg1",s.resets[0]);s.resetValid[1]=number(b,"lifetime_awg2",s.resets[1]);s.hb[0]=bounded(b,"hb1",4);s.hb[1]=bounded(b,"hb2",4);s.watchdog=bounded(b,"watchdog",1);}
+  else {if(bounded(b,"schema",1)!=1)return false;char state[20];if(field(b,"state",state,sizeof state)&&(!strcmp(state,"OK")||!strcmp(state,"BUSY")||!strcmp(state,"STANDBY")||!strcmp(state,"PRODUCING")||!strcmp(state,"FAULT")||!strcmp(state,"CHARGING")||!strcmp(state,"DISCHARGING")))strcpy(s.state,state);else strcpy(s.state,"UNKNOWN");s.temp10=metric(b,"temp_c10",-600,1000);s.rh10=metric(b,"rh_pct10",0,1000);s.waterMl=metric(b,"water_ml_today",0,100000000);s.soc10=metric(b,"soc_pct10",0,1000);s.solarW=metric(b,"solar_w",0,1000000);s.loadW=metric(b,"load_w",0,1000000);s.outletTemp10=metric(b,"outlet_c10",-600,1000);s.outletRh10=metric(b,"outlet_rh_pct10",0,1000);s.dew10=metric(b,"dew_c10",-1000,1000);s.evap10=metric(b,"evap_c10",-1000,1500);s.comp10=metric(b,"comp_c10",-1000,1500);s.earth10=metric(b,"earth_c10",-1000,1500);s.hxGrams=metric(b,"hx_g",-1000000,1000000);s.rssi=metric(b,"rssi_dbm",-127,0);}
+  s.received=now;s.valid=true;out=s;return true;}
+ struct Feed {Sample sample{};bool confirmed=false,offline=false;void clear(){confirmed=false;offline=false;sample=Sample{};}void ingest(const Sample& next,bool authenticated){confirmed=authenticated||(!offline&&sample.valid&&uint32_t(next.received-sample.received)<=FRESH_MS&&next.uptime>sample.uptime);offline=false;sample=next;}bool fresh(uint32_t now)const{return confirmed&&!offline&&sample.valid&&uint32_t(now-sample.received)<=FRESH_MS;}};
+--- a/apps/HMI1/HmiVersion.h
++++ b/apps/HMI1/HmiVersion.h
+@@ -1,3 +1,3 @@
+ #pragma once
+-constexpr char VERSION[]="0.2.1";
+-constexpr unsigned BUILD=20101;
++constexpr char VERSION[]="0.2.2";
++constexpr unsigned BUILD=20201;
+--- a/apps/SUP1/SUP1.ino
++++ b/apps/SUP1/SUP1.ino
+@@ -20,6 +20,8 @@
+ #include "SupOtaPolicy.h"
+ #include <SueloCore.h>
+ #include "SupHealth.h"
++#include <services/AwgLanService.h>
++suelo::AwgLanService hmiLan;
+ #include <esp_heap_caps.h>
+ #include <services/OtaPollService.h>
+ #include <services/OtaInstaller.h>
+@@ -418,6 +420,7 @@
+   Serial.println("Commands: help | version | status | diag | arm | disarm | reset awg1 | reset awg2 | remote on | remote off");
+   Serial.println("wifi ssid VALUE | wifi password VALUE | mqtt host VALUE | mqtt user VALUE | mqtt password VALUE");
+   Serial.println("config save | config cancel | config clear | reboot | maintenance on | maintenance off");
++  Serial.println("lan peer IP KEY | lan clear | lan status (local HMI only, policy off/disarmed)");
+   Serial.println("ota status | ota check | ota update | ota on | ota off | ota auto on | ota auto off | ota acknowledge");
+   Serial.println("Config applies on reboot. Persistent remote policy is opt-in. policy awg2 | policy off | fault clear (local, disarmed).");
+   Serial.println("fault status | policy status | recovery on/off/status | health awg1/awg2 IP KEY | health clear awg1/awg2 | health status | watchdog on/off/status | memory");
+@@ -428,7 +431,26 @@
+   if(v.length()>=cap || (!allowEmpty && v.isEmpty())) { Serial.println("CONFIG_REJECT invalid length"); return true; }
+   memset(dest,0,cap); memcpy(dest,v.c_str(),v.length()); configDirty=true; Serial.println("CONFIG staged (value hidden); config save then reboot"); return true;
+ }
++// This interface is local serial configuration only; no relay/control callbacks.
++void hmiLanCommand(const String& s){
++  if(s=="lan status"){hmiLan.status();return;}
++  if(armed||remoteEnabled||autoPending||policy.mask||pulseChannel>=0||otaBlocked()||otaRequested||targetVerifyPending()){Serial.println("HMI_LAN_REJECT disarm, policy off, idle required");return;}
++  bool ok=false;
++  if(s=="lan clear")ok=hmiLan.clear(1);
++  else {char ip[16],key[65],extra;if(sscanf(s.c_str(),"lan peer %15s %64s %c",ip,key,&extra)==2)ok=hmiLan.configure(1,ip,key);memset(key,0,sizeof key);}
++  Serial.println(ok?"HMI_LAN QUEUED; wait for SAVED":"HMI_LAN_REJECT syntax or unavailable");
++}
++void publishHmiLan(){
++  static uint32_t last=0;uint32_t now=millis();if(now-last<500)return;last=now;
++  suelo::lanproto::Sample s{};s.at=now;s.valid=true;s.fault=feedbackFault||!hardwareOK||!storageOK||!healthStorageOK;
++  s.supArmed=armed;s.supRemote=remoteEnabled;s.supMask=uint8_t(policy.mask&3);s.supWatchdog=watchdogOpted;s.supCountsValid=storageOK;
++  for(int i=0;i<2;i++){const auto& t=health.t[i];s.supResets[i]=policy.counts[i];bool fresh=health.fresh(i,now);s.supAge[i]=t.seen?uint32_t(now-t.received):UINT32_MAX;
++    // 0 unconfigured, 1 waiting/stale, 2 fresh OK, 3 fresh BUSY, 4 fresh RESTART_SAFE.
++    s.supHealth[i]=!t.configured?0:!fresh?1:t.state==suphealth::HealthState::OK?2:t.state==suphealth::HealthState::BUSY?3:t.state==suphealth::HealthState::RESTART_SAFE?4:1;}
++  hmiLan.publish(s);
++}
+ void serialCommand(const String& s) {
++  if(s.startsWith("lan ")){hmiLanCommand(s);return;}
+   if(s=="help") { help(); return; }
+   if(s=="version") { Serial.printf("DEVICE=SUP1 VERSION=%s BUILD=%u\n",VERSION,BUILD); return; }
+   if(s=="status" || s=="diag") { printStatus(); return; }
+@@ -600,6 +622,7 @@
+   mqtt.setServer(cfg.host,8883); mqtt.setCallback(onMessage); mqtt.setKeepAlive(30); mqtt.setSocketTimeout(5);
+   if(!mqtt.setBufferSize(1024)) { hardwareOK=false; Serial.println("MQTT buffer allocation failed; reset disabled"); }
+   recoveryLoad();healthStorageOK=health.load();
++  if(!hmiLan.begin("SUP1",VERSION,BUILD))Serial.println("HMI LAN unavailable; supervisor control unchanged");
+   otaRestore();
+   if(otaBlocked())autoPending=false;
+   otaReady=suelo::HttpsTransport::begin()&&otaPoll.begin("SUP1",VERSION,BUILD,otaOnline,otaClock)&&otaInstaller.begin();
+@@ -618,5 +641,6 @@
+   }
+   if(pulseChannel<0) serviceNetwork();
+   if(pulseChannel<0) serviceHealth();
++  if(pulseChannel<0&&!otaBlocked()&&!otaRequested)publishHmiLan();
+   delay(2);
+ }
+--- a/apps/SUP1/SupVersion.h
++++ b/apps/SUP1/SupVersion.h
+@@ -1,3 +1,3 @@
+ #pragma once
+-constexpr char VERSION[]="0.5.0";
+-constexpr unsigned BUILD=50001;
++constexpr char VERSION[]="0.6.0";
++constexpr unsigned BUILD=60001;
+--- a/libraries/SueloCore/CHANGELOG.md
++++ b/libraries/SueloCore/CHANGELOG.md
+@@ -1,3 +1,8 @@
++## 0.8.0 — multi-device monitoring candidate
++- Extend read-only LAN telemetry with independently valid AWG measurements and SUP1 supervision snapshots.
++- Enable AWG1 LAN monitoring; retain all existing standby, actuator and restart guards. SUP1 serves HMI only.
++- No daily water estimate fabricated. Hardware and timing qualification pending.
++
+ ## 0.7.2
+ - Explicit isolated AWG2 bench provisioning for Wi-Fi and authenticated LAN peers; normal standby gates unchanged. HMI reports UNKNOWN when native equipment status is unknown.
+ 
+--- a/libraries/SueloCore/library.properties
++++ b/libraries/SueloCore/library.properties
+@@ -1,5 +1,5 @@
+ name=SueloCore
+-version=0.7.2
++version=0.8.0
+ author=Suelo Resiliente
+ maintainer=Suelo Resiliente
+ sentence=Shared embedded drivers for Suelo devices.
+--- a/libraries/SueloCore/src/controllers/BenchAWG.h
++++ b/libraries/SueloCore/src/controllers/BenchAWG.h
+@@ -56,7 +56,7 @@
+     if(enableLan){lan=new(std::nothrow) AwgLanService;if(lan&&!lan->begin(id,firmwareVersion,firmwareBuild)){delete lan;lan=nullptr;}if(!lan)Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN unavailable; control unaffected\n",id,firmwareVersion,(unsigned long)firmwareBuild);}
+     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
+     Serial.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
+-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.2 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
++    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.8.0 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
+     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
+     help();
+@@ -350,6 +350,12 @@
+     if(inlet.temperature.fresh(6000)){float v=corrected(inlet.temperature,TemperatureOffsets::INLET);if(isfinite(v)&&v>=-60&&v<=100)s.temp10=int32_t(lroundf(v*10));}
+     if(inlet.humidity.fresh(6000)){float v=inlet.humidity.value;if(isfinite(v)&&v>=0&&v<=100)s.rh10=int32_t(lroundf(v*10));}
+     if(hx.calibrated()&&hx.grams.fresh(6000)){float g=hx.grams.value;if(isfinite(g)&&g>=-1000000&&g<=1000000)s.hxGrams=int32_t(lroundf(g));}
++    auto temp=[&](const Reading& r,unsigned ch)->int32_t {if(!r.fresh(6000))return lanproto::MISSING;float v=corrected(r,ch);return isfinite(v)&&v>=-100&&v<=150?int32_t(lroundf(v*10)):lanproto::MISSING;};
++    s.outlet10=temp(outlet.temperature,TemperatureOffsets::OUTLET);
++    if(outlet.humidity.fresh(6000)&&isfinite(outlet.humidity.value)&&outlet.humidity.value>=0&&outlet.humidity.value<=100)s.outletRh10=int32_t(lroundf(outlet.humidity.value*10));
++    s.evap10=temp(tmp.readings[0],TemperatureOffsets::EVAP);s.comp10=temp(tmp.readings[1],TemperatureOffsets::HOT);s.earth10=temp(tmp.readings[2],TemperatureOffsets::EARTH);
++    if(s.temp10!=lanproto::MISSING&&s.rh10>0&&s.rh10<=1000){float t=corrected(inlet.temperature,TemperatureOffsets::INLET),g=logf(inlet.humidity.value/100.f)+17.62f*t/(243.12f+t);float d=243.12f*g/(17.62f-g);if(isfinite(d)&&d>=-100&&d<=100)s.dew10=int32_t(lroundf(d*10));}
++    s.rssi=network.signalDbm();
+     if(!z.valid||!z.powerKnown)s.standby=false;
+     lan->publish(s);
+   }
+@@ -410,7 +416,7 @@
+   }
+   void serviceDiag(){
+     switch(diagStep++){
+-      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.2 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
++      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.8.0 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+       case 2: sensorReport();break;
+       case 3: zaf.printStatus();hx.printStatus();break;
+       case 9: printAWGControl();break;
+@@ -439,7 +445,7 @@
+     "sd status | info | mount | unmount | test | files | stress | on | off\n"
+     "sync status | now (request journal replay); sheets off pauses uploads, not SD logging\n"
+     "hx status | hx clear; tare/cal require confirmed standby; memory; version\n"
+-    "AWG2 LAN: health peer IP KEY | health status | health clear | lan peer IP KEY | lan status | lan clear (local standby only)\n"
++    "AWG LAN: health peer IP KEY | health status | health clear | lan peer IP KEY | lan status | lan clear (local standby only)\n"
+     "zaf arm | disarm | status | stats | raw on | raw off\n"
+     "zaf power on | off | toggle\n"
+     "zaf comp inhibit | release\n"
+@@ -532,7 +538,7 @@
+     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
+     else if(!strcmp(line,"time status"))network.printTime();
+     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
+-    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.2 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
++    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.8.0 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
+     else if(!strcmp(line,"stop")&&control.owned()){control.stop(millis());Serial.println("AUTO stop requested: inhibit compressor; fans retained");}
+     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}
+--- a/libraries/SueloCore/src/services/AwgLanService.h
++++ b/libraries/SueloCore/src/services/AwgLanService.h
+@@ -26,14 +26,14 @@
+  void apply(const Job& j){auto& q=peers[j.peer];Preferences p;bool ok=false;if(p.begin(ns,false)){ok=j.op==1?p.putBytes(pref(j.peer),j.bytes,sizeof j.bytes)==sizeof j.bytes:!p.isKey(pref(j.peer))||p.remove(pref(j.peer));p.end();}
+  if(ok){stop(q);q.configured=j.op==1;q.accepted=q.rejected=0;memset(q.key,0,sizeof q.key);if(q.configured){q.ip=IPAddress(j.bytes[0],j.bytes[1],j.bytes[2],j.bytes[3]);memcpy(q.key,j.bytes+4,32);}}
+  Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN_CONFIG peer=%s result=%s\n",id,version,(unsigned long)build,name(j.peer),ok?"SAVED":"FAILED");}
+- void service(unsigned d,const lanproto::Sample& s,uint32_t now){auto& q=peers[d];if(!q.configured||WiFi.status()!=WL_CONNECTED){stop(q);return;}
++ void service(unsigned d,const lanproto::Sample& s,uint32_t now){auto& q=peers[d];if((d==0&&!strcmp(id,"SUP1"))||!q.configured||WiFi.status()!=WL_CONNECTED){stop(q);return;}
+  const uint16_t own=d?42200:42100, remote=d?42201:42101;
+  if(!q.bound){if(q.tried&&uint32_t(now-q.lastBind)<5000)return;q.tried=true;q.lastBind=now;q.bound=q.udp.begin(own)!=0;if(!q.bound)return;}
+  int n=q.udp.parsePacket();if(n<=0)return;auto ip=q.udp.remoteIP();uint16_t port=q.udp.remotePort();char packet[96],nonce[33];int r=q.udp.read((uint8_t*)packet,sizeof packet);
+  if(n!=r){q.rejected++;q.udp.stop();q.bound=false;q.lastBind=now;return;}
+  if(r<=0||!(ip==q.ip)||port!=remote||!lanproto::challenge(packet,size_t(r),d?"HMIT1":"SUPH1",id,nonce)){q.rejected++;return;}
+  if(!lanproto::fresh(s,now))return; // Do not mask a stalled controller loop.
+- char body[320],out[400];uint32_t up=uint32_t(esp_timer_get_time()/1000000);
++ char body[512],out[600];uint32_t up=uint32_t(esp_timer_get_time()/1000000);
+  bool ok=d?lanproto::hmiBody(body,sizeof body,id,nonce,version,build,up,s,now):lanproto::healthBody(body,sizeof body,id,nonce,boot,up,s,now);
+  if(!ok||!lanproto::sign(q.key,body,out,sizeof out)){q.rejected++;return;}
+  size_t bytes=strlen(out);if(q.udp.beginPacket(ip,port)&&q.udp.write((const uint8_t*)out,bytes)==bytes&&q.udp.endPacket())q.accepted++;
+@@ -42,8 +42,8 @@
+ public:
+  bool begin(const char* device,const char* ver,uint32_t b){snprintf(id,sizeof id,"%s",device);snprintf(version,sizeof version,"%s",ver);snprintf(ns,sizeof ns,"awglan_%s",id);build=b;uint8_t rnd[16];esp_fill_random(rnd,sizeof rnd);lanproto::encode(rnd,sizeof rnd,boot);samples=xQueueCreate(1,sizeof(lanproto::Sample));jobs=xQueueCreate(1,sizeof(Job));infos=xQueueCreate(1,sizeof(Info)*2);if(samples&&jobs&&infos&&xTaskCreatePinnedToCore(entry,"awg-lan",6144,this,tskIDLE_PRIORITY,&task,0)==pdPASS)return true;if(samples)vQueueDelete(samples);if(jobs)vQueueDelete(jobs);if(infos)vQueueDelete(infos);samples=jobs=infos=nullptr;task=nullptr;return false;}
+  void publish(const lanproto::Sample& s){if(samples)xQueueOverwrite(samples,&s);}
+- bool configure(unsigned d,const char* ip,const char* key){if(!jobs||d>1)return false;IPAddress a;Job j{};j.peer=d;j.op=1;if(!a.fromString(ip)||!a[0]||a[0]>=224||!lanproto::decodeKey(key,j.bytes+4))return false;for(int i=0;i<4;i++)j.bytes[i]=a[i];bool ok=xQueueSend(jobs,&j,0)==pdPASS;memset(&j,0,sizeof j);return ok;}
+- bool clear(unsigned d){if(!jobs||d>1)return false;Job j{};j.peer=d;j.op=2;return xQueueSend(jobs,&j,0)==pdPASS;}
++ bool configure(unsigned d,const char* ip,const char* key){if(!jobs||d>1||(d==0&&!strcmp(id,"SUP1")))return false;IPAddress a;Job j{};j.peer=d;j.op=1;if(!a.fromString(ip)||!a[0]||a[0]>=224||!lanproto::decodeKey(key,j.bytes+4))return false;for(int i=0;i<4;i++)j.bytes[i]=a[i];bool ok=xQueueSend(jobs,&j,0)==pdPASS;memset(&j,0,sizeof j);return ok;}
++ bool clear(unsigned d){if(!jobs||d>1||(d==0&&!strcmp(id,"SUP1")))return false;Job j{};j.peer=d;j.op=2;return xQueueSend(jobs,&j,0)==pdPASS;}
+  void status(){Info i[2]{};if(infos)xQueuePeek(infos,&i,0);for(unsigned d=0;d<2;d++)Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN peer=%s configured=%d bound=%d ip=%u.%u.%u.%u accepted=%lu rejected=%lu boot=%s restart_request=DISABLED\n",id,version,(unsigned long)build,name(d),i[d].configured,i[d].bound,i[d].ip[0],i[d].ip[1],i[d].ip[2],i[d].ip[3],(unsigned long)i[d].accepted,(unsigned long)i[d].rejected,boot);}
+ };
+ }
+--- a/libraries/SueloCore/src/services/ConnectivityService.h
++++ b/libraries/SueloCore/src/services/ConnectivityService.h
+@@ -26,6 +26,7 @@
+   bool clearCredentials();
+   void printTime();
+   bool connected(){return get().connected;}
++  int32_t signalDbm(){auto s=get();return s.connected?s.rssi:INT32_MIN;}
+   bool clockSynced(){auto s=get();return s.ntpSeen&&s.clockValid;}
+   static bool utc(char* out, size_t length);
+ private:
+--- a/libraries/SueloCore/src/services/LanTelemetryProtocol.h
++++ b/libraries/SueloCore/src/services/LanTelemetryProtocol.h
+@@ -20,19 +20,30 @@
+  encode(raw,32,tag);int n=snprintf(out,cap,"%s %s",body,tag);return n>0&&size_t(n)<cap;
+ }
+ constexpr int32_t MISSING=INT32_MIN;
+-struct Sample {uint32_t at=0;bool valid=false,standby=false,fault=false,equipmentKnown=false;int32_t temp10=MISSING,rh10=MISSING,hxGrams=MISSING;};
++struct Sample {uint32_t at=0;bool valid=false,standby=false,fault=false,equipmentKnown=false;int32_t temp10=MISSING,rh10=MISSING,hxGrams=MISSING,outlet10=MISSING,outletRh10=MISSING,dew10=MISSING,evap10=MISSING,comp10=MISSING,earth10=MISSING,rssi=MISSING; bool supArmed=false,supRemote=false,supWatchdog=false,supCountsValid=false; uint8_t supMask=0; uint32_t supResets[2]={},supAge[2]={UINT32_MAX,UINT32_MAX}; uint8_t supHealth[2]={0,0};};
+ inline bool fresh(const Sample& s,uint32_t now){return s.valid&&uint32_t(now-s.at)<=3000;}
+ inline const char* healthState(const Sample& s,uint32_t now){return fresh(s,now)&&s.equipmentKnown&&s.standby&&!s.fault?"OK":"BUSY";}
+ inline bool healthBody(char* out,size_t cap,const char* id,const char* nonce,const char* boot,uint32_t up,const Sample& s,uint32_t now){
+  int n=snprintf(out,cap,"SUPH1 R %s %s %s %lu %s",id,nonce,boot,(unsigned long)up,healthState(s,now));return n>0&&size_t(n)<cap;
+ }
+ inline bool hmiBody(char* out,size_t cap,const char* id,const char* nonce,const char* version,uint32_t build,uint32_t up,const Sample& s,uint32_t now){
++ if(!strcmp(id,"SUP1")){
++  if(!fresh(s,now))return false;
++  int n=snprintf(out,cap,"HMIT1 R SUP1 %s device=SUP1 version=%s build=%lu uptime_s=%lu armed=%d remote=%d mask=%u fault=%d hb1=%u hb2=%u hb_age1_ms=%lu hb_age2_ms=%lu watchdog=%d",nonce,version,(unsigned long)build,(unsigned long)up,s.supArmed,s.supRemote,unsigned(s.supMask),s.fault,unsigned(s.supHealth[0]),unsigned(s.supHealth[1]),(unsigned long)s.supAge[0],(unsigned long)s.supAge[1],s.supWatchdog);
++  if(n<=0||size_t(n)>=cap)return false;
++  if(s.supCountsValid){int x=snprintf(out+n,cap-n," lifetime_awg1=%lu lifetime_awg2=%lu",(unsigned long)s.supResets[0],(unsigned long)s.supResets[1]);if(x<0||size_t(x)>=cap-size_t(n))return false;}
++  return true;
++ }
+  bool f=fresh(s,now);const char* state=!f?"UNKNOWN":s.fault?"FAULT":!s.equipmentKnown?"UNKNOWN":s.standby?"STANDBY":"BUSY";
+  int n=snprintf(out,cap,"HMIT1 R %s %s device=%s version=%s build=%lu uptime_s=%lu schema=1 state=%s",id,nonce,id,version,(unsigned long)build,(unsigned long)up,state);
+  if(n<0||size_t(n)>=cap)return false;
+  if(f&&s.temp10>=-600&&s.temp10<=1000){int x=snprintf(out+n,cap-n," temp_c10=%ld",(long)s.temp10);if(x<0||size_t(x)>=cap-size_t(n))return false;n+=x;}
+  if(f&&s.rh10>=0&&s.rh10<=1000){int x=snprintf(out+n,cap-n," rh_pct10=%ld",(long)s.rh10);if(x<0||size_t(x)>=cap-size_t(n))return false;n+=x;}
+- if(f&&s.hxGrams>=-1000000&&s.hxGrams<=1000000){int x=snprintf(out+n,cap-n," hx_g=%ld",(long)s.hxGrams);if(x<0||size_t(x)>=cap-size_t(n))return false;}
++ if(f){
++  struct Metric {const char* key;int32_t value,lo,hi;};
++  const Metric fields[]={{"hx_g",s.hxGrams,-1000000,1000000},{"outlet_c10",s.outlet10,-600,1000},{"outlet_rh_pct10",s.outletRh10,0,1000},{"dew_c10",s.dew10,-1000,1000},{"evap_c10",s.evap10,-1000,1500},{"comp_c10",s.comp10,-1000,1500},{"earth_c10",s.earth10,-1000,1500},{"rssi_dbm",s.rssi,-127,0}};
++  for(const auto& m:fields){if(m.value<m.lo||m.value>m.hi)continue;int x=snprintf(out+n,cap-n," %s=%ld",m.key,(long)m.value);if(x<0||size_t(x)>=cap-size_t(n))return false;n+=x;}
++ }
+  // Daily production is not measured by this source. Never send invented water_ml_today.
+  return true;
+ }
+--- a/tests/host/test_awg_lan_protocol.cpp
++++ b/tests/host/test_awg_lan_protocol.cpp
+@@ -24,5 +24,10 @@
+  assert(hmiBody(body,sizeof body,"AWG2",nonce,"0.6.0",60001,10,s,4000));assert(!strstr(body,"hx_g="));data=strstr(body,"device=");assert(hmi::parse(2,data,strlen(data),4000,h));assert(h.temp10==INT32_MIN&&h.rh10==INT32_MIN&&!strcmp(h.state,"UNKNOWN"));
+  s.equipmentKnown=false;assert(!strcmp(healthState(s,101),"BUSY"));assert(hmiBody(body,sizeof body,"AWG2",nonce,"0.6.2",60201,10,s,101));assert(strstr(body,"state=UNKNOWN")&&strstr(body,"temp_c10=216"));
+  assert(!hmiBody(body,12,"AWG2",nonce,"0.6.0",60001,10,s,101));assert(!sign(key,"abc",out,12));
++ s.equipmentKnown=true;s.standby=false;s.fault=true;s.outlet10=48;s.outletRh10=906;s.dew10=33;s.evap10=34;s.comp10=41;s.earth10=34;s.rssi=-58;
++ assert(hmiBody(body,sizeof body,"AWG1",nonce,"0.6.0",60001,10,s,101));data=strstr(body,"device=");assert(hmi::parse(1,data,strlen(data),101,h));assert(!strcmp(h.state,"FAULT")&&h.outletTemp10==48&&h.outletRh10==906&&h.dew10==33&&h.evap10==34&&h.comp10==41&&h.earth10==34&&h.rssi==-58&&h.waterMl==INT32_MIN);
++ s.fault=false;s.supCountsValid=true;s.supResets[1]=10;s.supHealth[0]=0;s.supHealth[1]=3;s.supAge[1]=6934;
++ char sup[512];assert(hmiBody(sup,sizeof sup,"SUP1",nonce,"0.6.0",60001,10,s,101));assert(!strstr(sup,"token=")&&!strstr(sup,"RESTART_SAFE"));data=strstr(sup,"device=");assert(hmi::parse(0,data,strlen(data),101,h));assert(!strcmp(h.state,"DISARMED")&&h.hb[0]==0&&h.hb[1]==3&&h.watchdog==0&&h.resets[1]==10);assert(sign(key,sup,out,sizeof out));assert(hmi::hmac(key,sup,tag)&&!strcmp(strrchr(out,' ')+1,tag));assert(!hmiBody(sup,sizeof sup,"SUP1",nonce,"0.6.0",60001,10,s,4000));
++ s.supCountsValid=false;assert(hmiBody(sup,sizeof sup,"SUP1",nonce,"0.6.0",60001,10,s,101));data=strstr(sup,"device=");assert(hmi::parse(0,data,strlen(data),101,h)&&!h.resetValid[0]&&!h.resetValid[1]);
+  std::cout<<"PASS AWG2 real protocol encoding: SUP1 authenticated parser, HMI1 parser, missing metrics, stale state, invalid queries; no RESTART_SAFE path\n";
+ }
+--- a/tests/host/test_hmi_publish.py
++++ b/tests/host/test_hmi_publish.py
+@@ -9,7 +9,7 @@
+     build=p/'build'; build.mkdir(); (build/'HMI1.ino.bin').write_bytes(b'\xe9hmi-test')
+     subprocess.run([sys.executable,'tools/make_ota_manifest.py','HMI1',str(build)],cwd=p,check=True)
+     dist=p/'distribution';dist.mkdir();src=build/'ota-publish';m=read_manifest(src/'manifest.txt','HMI1')
+-    assert m['build']=='20101' and m['version']=='0.2.1'
++    assert m['build']=='20201' and m['version']=='0.2.2'
+     publish(src,dist,'HMI1');assert (dist/'HMI1'/m['file']).read_bytes()==b'\xe9hmi-test'
+     for other in ('SUP1','AWG1','AWG2'):
+         try:publish(src,dist,other)

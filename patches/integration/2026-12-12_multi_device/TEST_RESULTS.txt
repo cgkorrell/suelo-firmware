@@ -1,0 +1,13 @@
+Host tests run on reconstructed source baseline and candidate:
+PASS test_awg_lan_protocol.cpp (actual encoder, HMAC, SUP/HMI parsers, expanded AWG fields, SUP snapshot, omitted invalid counters, stale response, no water estimate)
+PASS test_hmi_telemetry.cpp (legacy/optional fields, UI routing, freshness, UTF-8)
+PASS test_hmi_local.cpp (mock UDP/NVS, OpenSSL HMAC)
+PASS test_sup_health_monitor.cpp (actual SUP parser, replay, expiry)
+PASS test_sup_supervision.cpp (existing policy regression)
+PASS test_hmi_publish.py (20201 version and hash)
+PASS test_sup_publish.py (independent AWG1/AWG2/SUP1 targets)
+PASS test_release_provenance.py (five tests)
+PASS check-core metadata
+The initial local publication test failed because the recovered initial snapshot lacked the HMI-enabled publish_ota.py. Restored the unchanged file from the HMI1 10001 overlay locally and reran successfully; not included as a repository change.
+ESP32 target compilation, new worker scheduling, real NVS and Wi-Fi, display rendering and hardware migration NOT TESTED.
+PASS installer valid baseline and committed mismatch rejection, no file changes on rejection.

@@ -1,0 +1,66 @@
+{
+  "apps/AWG1/AWG1.ino": {
+    "before": "df9891e3982a684ada2713fc53d73687cd5b253e7d40d2fe3cd3f69487b7bc6d",
+    "after": "511d7379db6fa1970b1d464a15daad477ac2d1efd21eb03a39cb32abf464b27e"
+  },
+  "apps/AWG1/AwgVersion.h": {
+    "before": "5a980629339350981d9e73a9f7409baba7f4de78632a83faf07a1f3c909fe295",
+    "after": "2ad3cd507801360a319a29007f6acafee3b8961f7f2a6195c6e6cc870db6f006"
+  },
+  "apps/AWG2/AwgVersion.h": {
+    "before": "a9b67c0cee3e6e3d9c2da8c191a12e3d9d0296a4bad3b9b03bf8be978381ec33",
+    "after": "0910de17fd602ed32798a75d2f2640a6456341f1493ede9af040bbed3a7d7a85"
+  },
+  "apps/HMI1/HMI1.ino": {
+    "before": "1d534f3b45d4de0dbde3b14a73728dd85c5dea4f1d1f86302b58f795c06ca4a3",
+    "after": "95256be03d6cf60c2f16586941cc7ee6b20e9bf2c68fe2f4d991289f089934dc"
+  },
+  "apps/HMI1/HmiTelemetry.h": {
+    "before": "6483b5dfb935a51b5f3c71496147187af989c21c33e7b568364546fb4efa96ee",
+    "after": "cfb01b01ca096469f431e432424ab605d1d39b00cdd8fd46f296a59f1c4dd3b2"
+  },
+  "apps/HMI1/HmiVersion.h": {
+    "before": "0ab99ccb52c4b58971d9923b000d7dd260168b3d66eff99198527e18f56fb5eb",
+    "after": "380ac53d11ab7a7c72c48dd8fc8cbffc26e73a173d0d2528119aa1619dd81942"
+  },
+  "apps/SUP1/SUP1.ino": {
+    "before": "5be112d086f7dd2cc9fdd5c7391c6d84aea1f5e71ba783a3ceccfdf2a1cba372",
+    "after": "9eb43b06d9d95b10bda294c18e048d290b6165237e9ebce50050d71e9ae48ef8"
+  },
+  "apps/SUP1/SupVersion.h": {
+    "before": "fd215c16f0db2d7ba8013fdd292e552b73bb9d7897a6c9b4acf82a96ab5e8bfc",
+    "after": "7308abd7257ee2e3c05f7cc4de2f2d7c76fe6522b0ac6c6fab25b3a4f38af45c"
+  },
+  "libraries/SueloCore/CHANGELOG.md": {
+    "before": "47dcfb803373481ebfc72140ccce63f1f7599dd63149fec1c32852eccdfd38cb",
+    "after": "10999fe33cf5d1b2037392523d66a71832eccd1326b7e0ffb150b8222394859d"
+  },
+  "libraries/SueloCore/library.properties": {
+    "before": "16e5e99ee1253f2f66811666e41e2c479f0ffe66b8bb0d69c9b17832b73823f7",
+    "after": "97ce9f8e6d7e0ea547ec6d275b119d8674056103f4ca0a9dfe77c780bcea45b2"
+  },
+  "libraries/SueloCore/src/controllers/BenchAWG.h": {
+    "before": "82f1d0c93855a73c0776093aedf4bc3b40a7cfc564194d4cc04ba93b6cea136b",
+    "after": "c15a9e9d368801491972813a764a32db2253b3d501195e150a04e8876bf461ac"
+  },
+  "libraries/SueloCore/src/services/AwgLanService.h": {
+    "before": "48b350b76f6adc699598f217bafa9b14c918a6130134b9b73e0f5ac835d5e634",
+    "after": "d9bf60223830ec6622020083a9f07b1a29a2eae327e8342282335832d4273442"
+  },
+  "libraries/SueloCore/src/services/ConnectivityService.h": {
+    "before": "363a4050ab548321ebb71d90f4a9f35c1e59540c3cac00621d0ee286cfeb5749",
+    "after": "f50cf1a49fed19d6d27fbff41e29f510b29953e8cf4ea14331534d5c384ad1ef"
+  },
+  "libraries/SueloCore/src/services/LanTelemetryProtocol.h": {
+    "before": "bb27702cc7b32430b2df02d458727f798c194253c434f4b966ae9cb5a4893372",
+    "after": "aff89944be5f9a81bfea7b2d7b7588f25125cb926652b073c60d21b1fde1f422"
+  },
+  "tests/host/test_awg_lan_protocol.cpp": {
+    "before": "09fcbd6726ba9ce39243aa7a0ffdc14aeadb8075d6ba268c70d7b6fa04d04d1c",
+    "after": "89b614bd0fcd59b2e7978839f8515ae8e0f67f287f2a2f762d88f959019a65db"
+  },
+  "tests/host/test_hmi_publish.py": {
+    "before": "cc98df6a379e30d6486dc1a25099b386126a9170007b8117efe2dd71d4d29978",
+    "after": "e24dad7645fac5efb07dc43e9775a63c2dcede987a7a81c50daa807fdf6f5ad8"
+  }
+}

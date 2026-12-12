@@ -1,0 +1,14 @@
+{
+  "apps/AWG1/PinConfig.h": "d1c50c97b9aa0907673d9e010ca60a73627dad3e44667d467b3006fca7b3d2a4",
+  "apps/AWG2/PinConfig.h": "0764c40387ca95099af9c9d139425cf8364f0b4d2a5b31daecc2209bf8abce5f",
+  "apps/AWG2/AWG2.ino": "573c63d406d07ae677acdf6b28999be0ca67c37dc009eb30ef897814e031b594",
+  "apps/SUP1/SupHealth.h": "b304cfe6f741cd7b478ccb4cd3bdbe77c2e72c36d68bb53e21f4ae648997e9f5",
+  "apps/SUP1/SupSupervisionPolicy.h": "50c8cc1c8ec6e1894d5506b02c420964d869514633dccf9bd674b650c8fc1ce2",
+  "apps/HMI1/HmiPaint.h": "529f14b03cbcb9790ed35ea5cefd1aefba8fcec41c40e15f0743040974ed0c6b",
+  "apps/HMI1/HmiStyle.h": "89334b7d71d5e8992134f01e2736fb990a881e0832248412ae8d7039c0261be7",
+  "apps/HMI1/HmiLocal.h": "49d00e0b0776e9fd87a03be1406ae7092202963e34aae620ae03191749fbb3cb",
+  "apps/HMI1/HmiUi.h": "eabe8923c90df9b231d578507b6dc66e67da4ca6e6f95c7dc6e19b3c9affc9c7",
+  "libraries/SueloCore/src/controllers/AutoAWGPolicy.h": "642ea14291fd8786a8ced907b02a1fc31cb4f782c5144a0a9f11aab6bc36bb64",
+  "libraries/SueloCore/src/controllers/RecoveryInhibit.h": "05c007d4786136d225aacc3cf9f1debb6397dceaa7bd0ed4aac55133fbe6417d",
+  "libraries/SueloCore/src/drivers/ZAFRODriver.cpp": "882ab409aa4c66dadfe6d7d5641032a3f68dde5a8a5fe37c437d2dca7564d191"
+}
