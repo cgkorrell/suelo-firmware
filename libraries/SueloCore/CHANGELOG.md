@@ -1,3 +1,8 @@
+## 0.8.0 — multi-device monitoring candidate
+- Extend read-only LAN telemetry with independently valid AWG measurements and SUP1 supervision snapshots.
+- Enable AWG1 LAN monitoring; retain all existing standby, actuator and restart guards. SUP1 serves HMI only.
+- No daily water estimate fabricated. Hardware and timing qualification pending.
+
 ## 0.7.2
 - Explicit isolated AWG2 bench provisioning for Wi-Fi and authenticated LAN peers; normal standby gates unchanged. HMI reports UNKNOWN when native equipment status is unknown.
 

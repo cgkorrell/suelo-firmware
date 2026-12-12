@@ -26,14 +26,14 @@ class AwgLanService {
  void apply(const Job& j){auto& q=peers[j.peer];Preferences p;bool ok=false;if(p.begin(ns,false)){ok=j.op==1?p.putBytes(pref(j.peer),j.bytes,sizeof j.bytes)==sizeof j.bytes:!p.isKey(pref(j.peer))||p.remove(pref(j.peer));p.end();}
  if(ok){stop(q);q.configured=j.op==1;q.accepted=q.rejected=0;memset(q.key,0,sizeof q.key);if(q.configured){q.ip=IPAddress(j.bytes[0],j.bytes[1],j.bytes[2],j.bytes[3]);memcpy(q.key,j.bytes+4,32);}}
  Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN_CONFIG peer=%s result=%s\n",id,version,(unsigned long)build,name(j.peer),ok?"SAVED":"FAILED");}
- void service(unsigned d,const lanproto::Sample& s,uint32_t now){auto& q=peers[d];if(!q.configured||WiFi.status()!=WL_CONNECTED){stop(q);return;}
+ void service(unsigned d,const lanproto::Sample& s,uint32_t now){auto& q=peers[d];if((d==0&&!strcmp(id,"SUP1"))||!q.configured||WiFi.status()!=WL_CONNECTED){stop(q);return;}
  const uint16_t own=d?42200:42100, remote=d?42201:42101;
  if(!q.bound){if(q.tried&&uint32_t(now-q.lastBind)<5000)return;q.tried=true;q.lastBind=now;q.bound=q.udp.begin(own)!=0;if(!q.bound)return;}
  int n=q.udp.parsePacket();if(n<=0)return;auto ip=q.udp.remoteIP();uint16_t port=q.udp.remotePort();char packet[96],nonce[33];int r=q.udp.read((uint8_t*)packet,sizeof packet);
  if(n!=r){q.rejected++;q.udp.stop();q.bound=false;q.lastBind=now;return;}
  if(r<=0||!(ip==q.ip)||port!=remote||!lanproto::challenge(packet,size_t(r),d?"HMIT1":"SUPH1",id,nonce)){q.rejected++;return;}
  if(!lanproto::fresh(s,now))return; // Do not mask a stalled controller loop.
- char body[320],out[400];uint32_t up=uint32_t(esp_timer_get_time()/1000000);
+ char body[512],out[600];uint32_t up=uint32_t(esp_timer_get_time()/1000000);
  bool ok=d?lanproto::hmiBody(body,sizeof body,id,nonce,version,build,up,s,now):lanproto::healthBody(body,sizeof body,id,nonce,boot,up,s,now);
  if(!ok||!lanproto::sign(q.key,body,out,sizeof out)){q.rejected++;return;}
  size_t bytes=strlen(out);if(q.udp.beginPacket(ip,port)&&q.udp.write((const uint8_t*)out,bytes)==bytes&&q.udp.endPacket())q.accepted++;
@@ -42,8 +42,8 @@ class AwgLanService {
 public:
  bool begin(const char* device,const char* ver,uint32_t b){snprintf(id,sizeof id,"%s",device);snprintf(version,sizeof version,"%s",ver);snprintf(ns,sizeof ns,"awglan_%s",id);build=b;uint8_t rnd[16];esp_fill_random(rnd,sizeof rnd);lanproto::encode(rnd,sizeof rnd,boot);samples=xQueueCreate(1,sizeof(lanproto::Sample));jobs=xQueueCreate(1,sizeof(Job));infos=xQueueCreate(1,sizeof(Info)*2);if(samples&&jobs&&infos&&xTaskCreatePinnedToCore(entry,"awg-lan",6144,this,tskIDLE_PRIORITY,&task,0)==pdPASS)return true;if(samples)vQueueDelete(samples);if(jobs)vQueueDelete(jobs);if(infos)vQueueDelete(infos);samples=jobs=infos=nullptr;task=nullptr;return false;}
  void publish(const lanproto::Sample& s){if(samples)xQueueOverwrite(samples,&s);}
- bool configure(unsigned d,const char* ip,const char* key){if(!jobs||d>1)return false;IPAddress a;Job j{};j.peer=d;j.op=1;if(!a.fromString(ip)||!a[0]||a[0]>=224||!lanproto::decodeKey(key,j.bytes+4))return false;for(int i=0;i<4;i++)j.bytes[i]=a[i];bool ok=xQueueSend(jobs,&j,0)==pdPASS;memset(&j,0,sizeof j);return ok;}
- bool clear(unsigned d){if(!jobs||d>1)return false;Job j{};j.peer=d;j.op=2;return xQueueSend(jobs,&j,0)==pdPASS;}
+ bool configure(unsigned d,const char* ip,const char* key){if(!jobs||d>1||(d==0&&!strcmp(id,"SUP1")))return false;IPAddress a;Job j{};j.peer=d;j.op=1;if(!a.fromString(ip)||!a[0]||a[0]>=224||!lanproto::decodeKey(key,j.bytes+4))return false;for(int i=0;i<4;i++)j.bytes[i]=a[i];bool ok=xQueueSend(jobs,&j,0)==pdPASS;memset(&j,0,sizeof j);return ok;}
+ bool clear(unsigned d){if(!jobs||d>1||(d==0&&!strcmp(id,"SUP1")))return false;Job j{};j.peer=d;j.op=2;return xQueueSend(jobs,&j,0)==pdPASS;}
  void status(){Info i[2]{};if(infos)xQueuePeek(infos,&i,0);for(unsigned d=0;d<2;d++)Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN peer=%s configured=%d bound=%d ip=%u.%u.%u.%u accepted=%lu rejected=%lu boot=%s restart_request=DISABLED\n",id,version,(unsigned long)build,name(d),i[d].configured,i[d].bound,i[d].ip[0],i[d].ip[1],i[d].ip[2],i[d].ip[3],(unsigned long)i[d].accepted,(unsigned long)i[d].rejected,boot);}
 };
 }

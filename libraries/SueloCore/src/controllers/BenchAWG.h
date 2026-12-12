@@ -56,7 +56,7 @@ public:
     if(enableLan){lan=new(std::nothrow) AwgLanService;if(lan&&!lan->begin(id,firmwareVersion,firmwareBuild)){delete lan;lan=nullptr;}if(!lan)Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN unavailable; control unaffected\n",id,firmwareVersion,(unsigned long)firmwareBuild);}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     Serial.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.2 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.8.0 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -350,6 +350,12 @@ private:
     if(inlet.temperature.fresh(6000)){float v=corrected(inlet.temperature,TemperatureOffsets::INLET);if(isfinite(v)&&v>=-60&&v<=100)s.temp10=int32_t(lroundf(v*10));}
     if(inlet.humidity.fresh(6000)){float v=inlet.humidity.value;if(isfinite(v)&&v>=0&&v<=100)s.rh10=int32_t(lroundf(v*10));}
     if(hx.calibrated()&&hx.grams.fresh(6000)){float g=hx.grams.value;if(isfinite(g)&&g>=-1000000&&g<=1000000)s.hxGrams=int32_t(lroundf(g));}
+    auto temp=[&](const Reading& r,unsigned ch)->int32_t {if(!r.fresh(6000))return lanproto::MISSING;float v=corrected(r,ch);return isfinite(v)&&v>=-100&&v<=150?int32_t(lroundf(v*10)):lanproto::MISSING;};
+    s.outlet10=temp(outlet.temperature,TemperatureOffsets::OUTLET);
+    if(outlet.humidity.fresh(6000)&&isfinite(outlet.humidity.value)&&outlet.humidity.value>=0&&outlet.humidity.value<=100)s.outletRh10=int32_t(lroundf(outlet.humidity.value*10));
+    s.evap10=temp(tmp.readings[0],TemperatureOffsets::EVAP);s.comp10=temp(tmp.readings[1],TemperatureOffsets::HOT);s.earth10=temp(tmp.readings[2],TemperatureOffsets::EARTH);
+    if(s.temp10!=lanproto::MISSING&&s.rh10>0&&s.rh10<=1000){float t=corrected(inlet.temperature,TemperatureOffsets::INLET),g=logf(inlet.humidity.value/100.f)+17.62f*t/(243.12f+t);float d=243.12f*g/(17.62f-g);if(isfinite(d)&&d>=-100&&d<=100)s.dew10=int32_t(lroundf(d*10));}
+    s.rssi=network.signalDbm();
     if(!z.valid||!z.powerKnown)s.standby=false;
     lan->publish(s);
   }
@@ -410,7 +416,7 @@ private:
   }
   void serviceDiag(){
     switch(diagStep++){
-      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.2 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.8.0 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus();hx.printStatus();break;
       case 9: printAWGControl();break;
@@ -439,7 +445,7 @@ private:
     "sd status | info | mount | unmount | test | files | stress | on | off\n"
     "sync status | now (request journal replay); sheets off pauses uploads, not SD logging\n"
     "hx status | hx clear; tare/cal require confirmed standby; memory; version\n"
-    "AWG2 LAN: health peer IP KEY | health status | health clear | lan peer IP KEY | lan status | lan clear (local standby only)\n"
+    "AWG LAN: health peer IP KEY | health status | health clear | lan peer IP KEY | lan status | lan clear (local standby only)\n"
     "zaf arm | disarm | status | stats | raw on | raw off\n"
     "zaf power on | off | toggle\n"
     "zaf comp inhibit | release\n"
@@ -532,7 +538,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime();
     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.2 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.8.0 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"stop")&&control.owned()){control.stop(millis());Serial.println("AUTO stop requested: inhibit compressor; fans retained");}
     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}

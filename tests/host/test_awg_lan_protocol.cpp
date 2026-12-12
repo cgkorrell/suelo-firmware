@@ -24,5 +24,10 @@ int main(){
  assert(hmiBody(body,sizeof body,"AWG2",nonce,"0.6.0",60001,10,s,4000));assert(!strstr(body,"hx_g="));data=strstr(body,"device=");assert(hmi::parse(2,data,strlen(data),4000,h));assert(h.temp10==INT32_MIN&&h.rh10==INT32_MIN&&!strcmp(h.state,"UNKNOWN"));
  s.equipmentKnown=false;assert(!strcmp(healthState(s,101),"BUSY"));assert(hmiBody(body,sizeof body,"AWG2",nonce,"0.6.2",60201,10,s,101));assert(strstr(body,"state=UNKNOWN")&&strstr(body,"temp_c10=216"));
  assert(!hmiBody(body,12,"AWG2",nonce,"0.6.0",60001,10,s,101));assert(!sign(key,"abc",out,12));
+ s.equipmentKnown=true;s.standby=false;s.fault=true;s.outlet10=48;s.outletRh10=906;s.dew10=33;s.evap10=34;s.comp10=41;s.earth10=34;s.rssi=-58;
+ assert(hmiBody(body,sizeof body,"AWG1",nonce,"0.6.0",60001,10,s,101));data=strstr(body,"device=");assert(hmi::parse(1,data,strlen(data),101,h));assert(!strcmp(h.state,"FAULT")&&h.outletTemp10==48&&h.outletRh10==906&&h.dew10==33&&h.evap10==34&&h.comp10==41&&h.earth10==34&&h.rssi==-58&&h.waterMl==INT32_MIN);
+ s.fault=false;s.supCountsValid=true;s.supResets[1]=10;s.supHealth[0]=0;s.supHealth[1]=3;s.supAge[1]=6934;
+ char sup[512];assert(hmiBody(sup,sizeof sup,"SUP1",nonce,"0.6.0",60001,10,s,101));assert(!strstr(sup,"token=")&&!strstr(sup,"RESTART_SAFE"));data=strstr(sup,"device=");assert(hmi::parse(0,data,strlen(data),101,h));assert(!strcmp(h.state,"DISARMED")&&h.hb[0]==0&&h.hb[1]==3&&h.watchdog==0&&h.resets[1]==10);assert(sign(key,sup,out,sizeof out));assert(hmi::hmac(key,sup,tag)&&!strcmp(strrchr(out,' ')+1,tag));assert(!hmiBody(sup,sizeof sup,"SUP1",nonce,"0.6.0",60001,10,s,4000));
+ s.supCountsValid=false;assert(hmiBody(sup,sizeof sup,"SUP1",nonce,"0.6.0",60001,10,s,101));data=strstr(sup,"device=");assert(hmi::parse(0,data,strlen(data),101,h)&&!h.resetValid[0]&&!h.resetValid[1]);
  std::cout<<"PASS AWG2 real protocol encoding: SUP1 authenticated parser, HMI1 parser, missing metrics, stale state, invalid queries; no RESTART_SAFE path\n";
 }
