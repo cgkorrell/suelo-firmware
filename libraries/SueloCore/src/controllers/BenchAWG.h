@@ -30,6 +30,7 @@
 #include "TemperatureOffsets.h"
 #include "RecoveryInhibit.h"
 #include "FanTestPlan.h"
+#include "SerialCommandBuffer.h"
 namespace suelo {
 struct AWGPins {int sda,scl,jtmp,jfan,hxDat,hxClk,fan,tip,sdCs,sdClk,sdMosi,sdMiso,zafTx,zafRx;};
 // Supervised autonomous control; always boots in manual mode.
@@ -55,7 +56,7 @@ public:
     if(enableLan){lan=new(std::nothrow) AwgLanService;if(lan&&!lan->begin(id,firmwareVersion,firmwareBuild)){delete lan;lan=nullptr;}if(!lan)Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN unavailable; control unaffected\n",id,firmwareVersion,(unsigned long)firmwareBuild);}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     Serial.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.0 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.1 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -83,12 +84,12 @@ public:
     if(!maintenance&&!bootPending&&sheets.samplingEnabled()&&millis()-lastCloud>=60000){lastCloud=millis();cloudSample(false);}
     if(diagPeriodic&&!diagStep&&millis()-lastDiag>=300000)diagStep=1;
     if(diagStep){serviceDiag();return;}
-    if(telemetry&&millis()-lastPrint>=SystemConfig::PRINT_INTERVAL_MS){lastPrint=millis();report();}
+    if(telemetry&&millis()-lastPrint>=serialIntervalMs){lastPrint=millis();report();}
   }
 private:
   const char* firmwareVersion=OTAConfig::VERSION;uint32_t firmwareBuild=OTAConfig::BUILD;
   AwgLanService* lan=nullptr;uint32_t lastLan=0;
-  AWGPins wirePins{};bool wireReady=false,telemetry=true,fanArmed=false;
+  AWGPins wirePins{};bool wireReady=false,telemetry=false,fanArmed=false;
   uint32_t wireRetry=0,lastPrint=0,lastDiag=0;
   char diagDevice[12]{};uint8_t diagStep=0;bool diagPeriodic=false;
   SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;
@@ -280,9 +281,10 @@ private:
   uint8_t systemCode()const{return maintenance?1:failedMaintenance?2:bootPending?3:uint8_t(control.state);}
   const char* systemName()const{return maintenance?"OTA_MAINTENANCE":failedMaintenance?"OTA_FAILED":bootPending?"OTA_BOOT_VALIDATION":AutoAWGPolicy::name(control.state);}
   uint32_t lastCloud=0,lastLoop=0,maxLoop=0,commandCount=0,overflowCount=0;
-  char line[320]={};size_t len=0;bool overflow=false;
+  SerialCommandBuffer serialInput;
+  uint32_t serialIntervalMs=10000, serialInvalidLines=0;
   bool saveOta(uint8_t phase){journal.phase=phase;Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBytes("journal",&journal,sizeof journal)==sizeof journal;p.end();return ok;}
-  void restoreOta(const char* id){snprintf(otaNs,sizeof otaNs,"ota_%s",id);Preferences p;if(p.begin(otaNs,true)){if(p.getBytesLength("journal")==sizeof journal)p.getBytes("journal",&journal,sizeof journal);autoInstall=p.getBool("auto",false);telemetry=p.getBool("serialprint",true);if(p.getBytesLength("event")==sizeof event)p.getBytes("event",&event,sizeof event);p.end();}
+  void restoreOta(const char* id){snprintf(otaNs,sizeof otaNs,"ota_%s",id);Preferences p;if(p.begin(otaNs,true)){if(p.getBytesLength("journal")==sizeof journal)p.getBytes("journal",&journal,sizeof journal);autoInstall=p.getBool("auto",false);telemetry=p.getBool("serialprint",false);if(p.getBytesLength("event")==sizeof event)p.getBytes("event",&event,sizeof event);p.end();}
     if(event.magic!=0x4f544502||!memchr(event.started,0,sizeof event.started)||!memchr(event.finished,0,sizeof event.finished))event={};
     if(journal.magic!=0x4f544101){if(event.token&&!event.outcome){failedMaintenance=true;journal={0x4f544101,event.targetBuild,0,0,0,3};if(!saveOta(3))eventStorageFault=true;finishEvent(2,-230);}return;}
     if(journal.phase==3){if(event.token&&!event.outcome)finishEvent(2,-230);if(journal.sheetsOn&&sheets.enable())lastCloud=millis()-60000;failedMaintenance=true;Serial.println("OTA_EVENT OTA_FAILED_LATCH_RESTORED");return;}
@@ -404,7 +406,7 @@ private:
   }
   void serviceDiag(){
     switch(diagStep++){
-      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.0 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.1 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus();hx.printStatus();break;
       case 9: printAWGControl();break;
@@ -418,7 +420,7 @@ private:
     }
   }
   void help(){Serial.println(
-    "Commands (newline): help, status, diag [on/off], log quiet/normal/debug, inventory, telemetry on/off\n"
+    "Commands (newline): help, status, diag [on/off], log quiet/normal/debug, inventory, telemetry on/off | telemetry interval SECONDS\n"
     "auto on/off/status/config/limits/save | auto set KEY VALUE\n"
     "auto earth off/0..100/reset/status (raw PWM; volatile)\n"
     "sensor offset ROLE VALUE | sensor offsets | sensor save\n"
@@ -466,7 +468,7 @@ private:
     else if(!strcmp(c,"mode cycle"))accepted(zaf.cycleMode());
     else Serial.println("Unknown ZAF command; type help");
   }
-  void command(){
+  void command(const char* line){
     Serial.printf("CMD seq=%lu uptime_ms=%lu\n",(unsigned long)++commandCount,(unsigned long)millis());
     if((maintenance||bootPending)&&strcmp(line,"ota status")&&strcmp(line,"memory")&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"serial stats")&&strcmp(line,"telemetry off")&&strcmp(line,"sd status")&&strcmp(line,"diag")){Serial.println("OTA maintenance: command locked; physical disconnect if needed");return;}
     if(failedMaintenance&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){Serial.println("OTA failure latch; inspect and acknowledge first");return;}
@@ -483,15 +485,17 @@ private:
     else if(!strcmp(line,"help"))help();
     else if(!strcmp(line,"status"))report();
     else if(!strcmp(line,"diag")){if(!diagStep)diagStep=1;}
-    else if(!strcmp(line,"diag on")){diagPeriodic=true;if(!diagStep)diagStep=1;}
-    else if(!strcmp(line,"diag off")){diagPeriodic=false;}
+    else if(!strcmp(line,"diag on")){diagPeriodic=true;if(!diagStep)diagStep=1;Serial.println("Periodic diagnostics ON");}
+    else if(!strcmp(line,"diag off")){diagPeriodic=false;Serial.println("Periodic diagnostics OFF");}
     else if(!strcmp(line,"log quiet")){serviceLogLevel().store(0);Serial.println("Service log QUIET");}
     else if(!strcmp(line,"log normal")){serviceLogLevel().store(1);Serial.println("Service log NORMAL");}
     else if(!strcmp(line,"log debug")){serviceLogLevel().store(2);Serial.println("Service log DEBUG");}
     else if(!strcmp(line,"telemetry on")){setTelemetry(true);}
     else if(!strcmp(line,"telemetry off")){setTelemetry(false);}
+    else if(!strncmp(line,"telemetry interval ",19)){char* end=nullptr;const char* arg=line+19;unsigned long sec=strtoul(arg,&end,10);if(end==arg||*end||sec<2||sec>3600)Serial.println("Telemetry interval rejected: 2..3600 seconds");else{serialIntervalMs=uint32_t(sec)*1000;Serial.printf("Telemetry interval %lu s (RAM only)\n",sec);}}
+    else if(!strcmp(line,"serial probe 0123456789 ABC xyz"))Serial.println("SERIAL_PROBE PASS");
     else if(!strcmp(line,"memory"))memoryStatus();
-    else if(!strcmp(line,"serial stats"))Serial.printf("SERIAL commands=%lu overflow=%lu max_loop_us=%lu\n",(unsigned long)commandCount,(unsigned long)overflowCount,(unsigned long)maxLoop);
+    else if(!strcmp(line,"serial stats"))Serial.printf("SERIAL commands=%lu overflow=%lu max_loop_us=%lu rx_bytes=%lu invalid_bytes=%lu invalid_lines=%lu probe_matches=%lu\n",(unsigned long)commandCount,(unsigned long)overflowCount,(unsigned long)maxLoop,(unsigned long)serialInput.bytes,(unsigned long)serialInput.invalidBytes,(unsigned long)serialInvalidLines,(unsigned long)serialInput.probeMatches);
     else if(!strcmp(line,"ota status"))otaStatus();
     else if(!strcmp(line,"ota update"))startOta();
     else if(!strcmp(line,"ota auto on"))Serial.println(setAuto(true)?"OTA automatic installation ON (persistent)":"OTA auto setting failed");
@@ -520,7 +524,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime();
     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.0 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.1 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"stop")&&control.owned()){control.stop(millis());Serial.println("AUTO stop requested: inhibit compressor; fans retained");}
     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}
@@ -545,9 +549,19 @@ private:
       if(sscanf(line+5,"%31s %31s %c",role,romText,&extra)==2&&(i=parseRole(role))>=0&&(i<3||wirePins.jfan>=0)&&parseROM(romText,rom)&&(i<3?tmp:earth).observed(rom)&&registry.assign(Role(i),i<3?Bus::JTMP:Bus::JFAN,rom))Serial.println("Saved; applies on next scan");else Serial.println("Rejected: verify role, ROM, bus, inventory and uniqueness");
     }
     else if(!strncmp(line,"unbind ",7)){int i=parseRole(line+7);Serial.println(i>=0&&registry.clear(Role(i))?"Factory aliases restored":"Rejected");}
-    else Serial.println("Unknown command; type help");
+    else Serial.printf("Unknown command; type help (length=%u, rx_bytes=%lu, invalid_bytes=%lu)\n",unsigned(strlen(line)),(unsigned long)serialInput.bytes,(unsigned long)serialInput.invalidBytes);
   }
   // Process at most one full line per loop so protocol servicing is not starved.
-  void commands(){unsigned budget=100;while(budget--&&Serial.available()){char c=Serial.read();if(c=='\r'||c=='\n'){if(len&&!overflow){line[len]=0;command();memset(line,0,sizeof line);len=0;overflow=false;return;}if(overflow){++overflowCount;Serial.println("Command too long; discarded");}len=0;overflow=false;}else if(len<sizeof line-1&&!overflow)line[len++]=c;else overflow=true;}}
+  void commands(){
+    unsigned budget=100;
+    while(budget--&&Serial.available()){
+      auto result=serialInput.feed(Serial.read());
+      if(result==SerialCommandBuffer::NONE)continue;
+      if(result==SerialCommandBuffer::READY){command(serialInput.text);}
+      else if(result==SerialCommandBuffer::OVERFLOW){++overflowCount;Serial.println("Command too long; discarded");}
+      else {++serialInvalidLines;Serial.println("SERIAL invalid byte(s); line discarded");}
+      serialInput.clear();return;
+    }
+  }
 };
 } // namespace suelo

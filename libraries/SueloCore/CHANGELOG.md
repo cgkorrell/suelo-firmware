@@ -1,5 +1,11 @@
 # SueloCore changelog
 
+## 0.7.1 — serial qualification candidate
+
+- Bounded serial parser, whitespace normalization, invalid-byte rejection and credential-safe counters.
+- Quiet fresh-install default; volatile reporting interval; existing preferences preserved.
+- Root cause of build 60001 rejection not yet established; hardware qualification required.
+
 ## 0.7.0 — AWG2 LAN integration candidate
 
 - Add explicit application identity for AWG OTA polling, installation, diagnostics and new cloud samples; retain legacy overloads and existing AWG1 identity.
