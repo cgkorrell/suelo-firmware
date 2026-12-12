@@ -18,3 +18,10 @@
 | P3 | HMI1 | Optional microSD/audio/expansion tests |
 
 HMI1 build 10001: essential bench tests passed, real controller telemetry/WAN outage/actual OTA not yet qualified. SUP1 build 50001: principal bench tests passed, field qualification pending. Use consolidated builds and risk-proportionate manual tests.
+
+## AWG2 build 60001 candidate
+
+- P1: Verify actual SD wiring, mount/test, enable persistent journal. AWG1 SD previously qualified; AWG2 reader physically installed, firmware integration pending.
+- P1: Qualify actual AWG2-to-SUP1 heartbeat and physical reboot, then HMI1 local telemetry. No automatic target restart requests enabled.
+- P2: Display calibrated HX711 mass (`hx_g`) on HMI1, then implement validated cumulative production across drainage/tare; tipping-bucket inputs remain disabled.
+- P2: Preserve AWG1 independent identity; no deployment of regression builds under previously used IDs.

@@ -12,8 +12,8 @@ from publish_ota import read_manifest
 DEVICES = ('AWG1', 'AWG2', 'PMON', 'SUP1', 'HMI1')
 FQBN = 'esp32:esp32:esp32:FlashSize=4M,PartitionScheme=min_spiffs,DebugLevel=none'
 CORE = 'libraries/SueloCore'
-IDENTITIES = {'AWG1': f'{CORE}/src/config/OTAConfig.h',
-              'AWG2': f'{CORE}/src/config/OTAConfig.h',
+IDENTITIES = {'AWG1': 'apps/AWG1/AwgVersion.h',
+              'AWG2': 'apps/AWG2/AwgVersion.h',
               'SUP1': 'apps/SUP1/SupVersion.h', 'HMI1': 'apps/HMI1/HmiVersion.h'}
 
 def git(*args):

@@ -11,6 +11,7 @@ class OtaPollService {
 public:
   uint32_t stackFree() const {return worker?uint32_t(uxTaskGetStackHighWaterMark(worker)):0;}
   bool begin(const char* device,ConnectivityService& net);
+  bool begin(const char* device,ConnectivityService& net,const char* version,uint32_t build);
   bool begin(const char* device,const char* version,uint32_t build,bool (*connected)(),bool (*clockSynced)());
   uint32_t completedChecks();
   uint32_t candidateBuild();

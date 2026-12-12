@@ -40,5 +40,7 @@ int main(){ConnectivityService net;SdService sd;
  // Media failure allows direct cloud fallback with an explicit fault and counter.
  SD.failMount=true;GoogleSheetsService fallback;begin(fallback,net,sd);runFor(fallback,90000,1);assert(fallback.storageFault&&fallback.fallbackAcked==1&&received.size()==20&&fallback.journalWritten==0);cleanup(fallback);
  SD.failMount=false;
+ // Explicit application version must follow the new sample, not legacy shared constants.
+ GoogleSheetsService identity;assert(identity.begin("AWG2",net,sd,true,"0.6.0",60001));identity.setStorageEnabled(true);CloudSample row{};assert(identity.enqueue(row));CloudSample queued{};assert(xQueuePeek(identity.queue,&queued,0)==pdPASS);assert(queued.build==60001&&!strcmp(queued.firmware,"0.6.0"));cleanup(identity);
  puts("PASS cloud flow: offline journal beyond RAM capacity, reboot replay, lost ACK, Sheets pause, recovery, SD-failure fallback; real worker logic with synchronous mocks");
 }

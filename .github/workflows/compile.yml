@@ -83,6 +83,8 @@ jobs:
           /tmp/sup-health-test
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_sup_health_companion.cpp -lcrypto -o /tmp/sup-companion-test
           /tmp/sup-companion-test
+          g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_awg_lan_protocol.cpp -lcrypto -o /tmp/awg-lan-test
+          /tmp/awg-lan-test
 
       - name: Test cooperative HTTP body decoder
         run: |
