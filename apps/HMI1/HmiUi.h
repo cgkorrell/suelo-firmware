@@ -17,12 +17,12 @@ inline Tone equipmentTone(const char* state){
 }
 inline int navPage(int page){return page>=AWG1_DETAIL?HOME:page;}
 inline int touchPage(int page,int x,int y){
- if(x>=0&&x<480&&y>=268&&y<300)return x/96;
- if(page==HOME&&x>=8&&x<472&&((y>=36&&y<144)||(y>=150&&y<258))){
-  if(y<144)return x<236?AWG1_DETAIL:x>=244?AWG2_DETAIL:page;
+ if(x>=10&&x<470&&y>=259&&y<300)return (x-10)/92;
+ if(page==HOME&&x>=10&&x<470&&((y>=52&&y<148)||(y>=153&&y<249))){
+  if(y<148)return x<236?AWG1_DETAIL:x>=244?AWG2_DETAIL:page;
   return x<236?POWER:x>=244?SUP_DETAIL:page;
  }
- if(page==WATER&&x>=8&&x<472){if(y>=36&&y<144)return AWG1_DETAIL;if(y>=150&&y<258)return AWG2_DETAIL;}
+ if(page==WATER&&x>=10&&x<470){if(y>=52&&y<148)return AWG1_DETAIL;if(y>=153&&y<249)return AWG2_DETAIL;}
  return page;
 }
 }
