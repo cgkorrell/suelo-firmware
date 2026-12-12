@@ -16,6 +16,15 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check shared-library version policy
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then python3 tools/release_provenance.py check-core --base "$BASE_SHA"; else python3 tools/release_provenance.py check-core; fi
+          python3 tests/host/test_release_provenance.py
 
       - uses: arduino/setup-arduino-cli@v2
 
@@ -133,6 +142,11 @@ jobs:
       - name: Prepare OTA publication files
         if: matrix.app != 'PMON'
         run: python3 tools/make_ota_manifest.py ${{ matrix.app }} build/${{ matrix.app }}
+
+      - name: Record build provenance
+        run: |
+          { arduino-cli version; arduino-cli core list; arduino-cli lib list; } > build/${{ matrix.app }}/toolchain.txt
+          python3 tools/release_provenance.py create ${{ matrix.app }} build/${{ matrix.app }}
 
       - name: Save compiled firmware
         uses: actions/upload-artifact@v4

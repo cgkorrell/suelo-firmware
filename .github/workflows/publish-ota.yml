@@ -49,7 +49,7 @@ jobs:
         env:
           DEVICE: ${{ inputs.device }}
         run: |
-          python3 tools/publish_ota.py artifact/ota-publish distribution "$DEVICE"
+          python3 tools/release_provenance.py publish "$DEVICE" artifact run.json distribution "$GITHUB_REPOSITORY"
           cd distribution
           git config user.name "SUELO OTA publisher"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
