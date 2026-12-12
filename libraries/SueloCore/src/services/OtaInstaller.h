@@ -13,14 +13,12 @@ public:
  enum State { IDLE, WAITING, DOWNLOADING, VERIFIED, FAILED };
  bool begin();
  bool start(const OtaManifest& manifest);
- bool start(const OtaManifest& manifest,uint32_t currentBuild);
  // Main loop grants once after confirming standby or acknowledged inhibit.
  void permit(bool safe){permission.store(safe); }
  bool allowed() const {return permission.load();}
  State state() const{return State(phase.load());}
  void status();
  int lastError() const{return error.load();}
- uint32_t bytesWritten() const{return written.load();}
  bool activate();
  void clear(){if(state()==FAILED||state()==VERIFIED)phase.store(IDLE);}
 private:

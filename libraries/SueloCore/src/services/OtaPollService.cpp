@@ -8,15 +8,8 @@
 #include <cstring>
 namespace suelo {
 bool OtaPollService::begin(const char* device,ConnectivityService& net){
-  network=&net;return start(device,OTAConfig::VERSION,OTAConfig::BUILD);
-}
-bool OtaPollService::begin(const char* device,const char* version,uint32_t build,bool (*connected)(),bool (*clockSynced)()){
-  if(!connected||!clockSynced)return false;
-  onlineFn=connected;clockFn=clockSynced;return start(device,version,build);
-}
-bool OtaPollService::start(const char* device,const char* version,uint32_t build){
-  if(!device||!version||!build||(strcmp(device,"AWG1")&&strcmp(device,"AWG2")&&strcmp(device,"SUP1")))return false;
-  currentVersion=version;currentBuild=build;strcpy(id,device);const auto* p=esp_ota_get_next_update_partition(nullptr);slot=p?p->size:0;if(!slot)return false;
+  if(!device||(strcmp(device,"AWG1")&&strcmp(device,"AWG2")))return false;
+  strcpy(id,device);network=&net;const auto* p=esp_ota_get_next_update_partition(nullptr);slot=p?p->size:0;if(!slot)return false;
   snprintf(url,sizeof url,"%s%s/manifest.txt",OTAConfig::BASE_URL,id);
   snapshots=xQueueCreate(1,sizeof(Snapshot));if(!snapshots)return false;Snapshot s{};xQueueOverwrite(snapshots,&s);
   if(xTaskCreatePinnedToCore(entry,"suelo-ota-poll",8192,this,tskIDLE_PRIORITY,&worker,0)!=pdPASS){vQueueDelete(snapshots);snapshots=nullptr;worker=nullptr;return false;}return true;
@@ -24,7 +17,7 @@ bool OtaPollService::start(const char* device,const char* version,uint32_t build
 void OtaPollService::entry(void* p){static_cast<OtaPollService*>(p)->run();}
 void OtaPollService::run(){
   Snapshot s{};uint32_t next=millis();RetryBackoff backoff;bool wasConnected=false;
-  for(;;){vTaskDelay(pdMS_TO_TICKS(250));bool connected=network?network->connected():onlineFn();if(connected&&!wasConnected){backoff.reset();next=millis();}wasConnected=connected;if(!connected||!(network?network->clockSynced():clockFn()))continue;
+  for(;;){vTaskDelay(pdMS_TO_TICKS(250));bool connected=network->connected();if(connected&&!wasConnected){backoff.reset();next=millis();}wasConnected=connected;if(!connected||!network->clockSynced())continue;
     if(!force.load()&&(!automatic.load()||int32_t(millis()-next)<0))continue;
     if(!HttpsTransport::tryAcquire())continue;
     force.exchange(false);s.busy=true;s.valid=false;s.manifest=OtaManifest{};xQueueOverwrite(snapshots,&s);
@@ -36,14 +29,11 @@ void OtaPollService::run(){
     xQueueOverwrite(snapshots,&s);if(s.valid)backoff.reset();next=millis()+(s.valid?OTAConfig::POLL_MS:backoff.failure());
   }
 }
-bool OtaPollService::newer(OtaManifest& out){Snapshot s{};if(!snapshots||xQueuePeek(snapshots,&s,0)!=pdPASS||!s.valid||s.busy||millis()-s.lastCheck>120000||s.manifest.build<=currentBuild)return false;out=s.manifest;return true;}
-uint32_t OtaPollService::completedChecks(){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);return s.attempts;}
-uint32_t OtaPollService::candidateBuild(){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);return s.valid?s.manifest.build:0;}
-int OtaPollService::lastHttp(){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);return s.http;}
-uint8_t OtaPollService::stateCode(){Snapshot s{};if(!worker||!snapshots)return 0;xQueuePeek(snapshots,&s,0);return s.busy?1:!s.attempts?0:!s.valid?5:s.manifest.build>currentBuild?3:s.manifest.build==currentBuild?2:4;}
+bool OtaPollService::newer(OtaManifest& out){Snapshot s{};if(!snapshots||xQueuePeek(snapshots,&s,0)!=pdPASS||!s.valid||s.busy||millis()-s.lastCheck>120000||s.manifest.build<=OTAConfig::BUILD)return false;out=s.manifest;return true;}
+uint8_t OtaPollService::stateCode(){Snapshot s{};if(!worker||!snapshots)return 0;xQueuePeek(snapshots,&s,0);return s.busy?1:!s.attempts?0:!s.valid?5:s.manifest.build>OTAConfig::BUILD?3:s.manifest.build==OTAConfig::BUILD?2:4;}
 void OtaPollService::printStatus(){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);
-  const char* state=!worker?"UNAVAILABLE":s.busy?"CHECKING":!s.attempts?"NOT_CHECKED":!s.valid?"CHECK_FAILED":s.manifest.build>currentBuild?"UPDATE_AVAILABLE":s.manifest.build==currentBuild?"CURRENT":"OLDER";
-  Serial.printf("OTA state=%s polling=%d current=%s build=%lu attempts=%lu failures=%lu http=%d slot=%lu check_age_ms=%lu\n",state,automatic.load(),currentVersion,(unsigned long)currentBuild,(unsigned long)s.attempts,(unsigned long)s.failures,s.http,(unsigned long)slot,(unsigned long)(s.attempts?millis()-s.lastCheck:0));
+  const char* state=!worker?"UNAVAILABLE":s.busy?"CHECKING":!s.attempts?"NOT_CHECKED":!s.valid?"CHECK_FAILED":s.manifest.build>OTAConfig::BUILD?"UPDATE_AVAILABLE":s.manifest.build==OTAConfig::BUILD?"CURRENT":"OLDER";
+  Serial.printf("OTA state=%s polling=%d current=%s build=%lu attempts=%lu failures=%lu http=%d slot=%lu check_age_ms=%lu\n",state,automatic.load(),OTAConfig::VERSION,(unsigned long)OTAConfig::BUILD,(unsigned long)s.attempts,(unsigned long)s.failures,s.http,(unsigned long)slot,(unsigned long)(s.attempts?millis()-s.lastCheck:0));
   Serial.printf("OTA manifest=%s\n",url);
   if(s.valid)Serial.printf("OTA candidate=%s build=%lu file=%s size=%lu sha256=%s\n",s.manifest.version,(unsigned long)s.manifest.build,s.manifest.file,(unsigned long)s.manifest.size,s.manifest.sha256);
 }
