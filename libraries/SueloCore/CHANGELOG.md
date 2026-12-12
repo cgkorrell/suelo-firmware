@@ -1,3 +1,6 @@
+## 0.7.2
+- Explicit isolated AWG2 bench provisioning for Wi-Fi and authenticated LAN peers; normal standby gates unchanged. HMI reports UNKNOWN when native equipment status is unknown.
+
 # SueloCore changelog
 
 ## 0.7.1 — serial qualification candidate

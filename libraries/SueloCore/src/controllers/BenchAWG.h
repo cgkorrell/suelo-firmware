@@ -56,7 +56,7 @@ public:
     if(enableLan){lan=new(std::nothrow) AwgLanService;if(lan&&!lan->begin(id,firmwareVersion,firmwareBuild)){delete lan;lan=nullptr;}if(!lan)Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN unavailable; control unaffected\n",id,firmwareVersion,(unsigned long)firmwareBuild);}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     Serial.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.1 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.2 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -120,10 +120,11 @@ private:
     Serial.println("sensor offset ROLE VALUE | sensor offsets | sensor save");
   }
   RecoveryInhibit recovery;
-  bool recoveryArmed=false;
+  bool recoveryArmed=false, nativeStatusSeen=false;
   void serviceRecovery(){
     if(maintenance||fanTestActive||autoEnablePending)return;
     auto st=zaf.getStatus();bool valid=st.valid&&st.powerKnown;
+    if(valid)nativeStatusSeen=true;
     recovery.observeLoss(valid);
     if(control.owned())return;
     auto before=recovery.state;
@@ -337,10 +338,13 @@ private:
   bool inhibitRequested=false;
   void otaStatus(){auto r=esp_ota_get_running_partition();auto n=esp_ota_get_next_update_partition(nullptr);Serial.printf("OTA slots running=%s next=%s\n",r?r->label:"?",n?n->label:"?");ota.printStatus();installer.status();Serial.printf("SYSTEM_STATE=%s journal_phase=%u target_build=%lu auto_install=%d event_pending=%d event_storage_fault=%d\n",systemName(),journal.phase,(unsigned long)journal.build,autoInstall,event.token!=0,eventStorageFault);}
   bool standbyIdle(){auto s=zaf.getStatus();return s.valid&&s.powerKnown&&!s.powerOn&&!s.relayReported&&!zaf.isBusy();}
+  // Explicit local bench provisioning only; never infer physical isolation from stale status.
+  bool benchProvisionAllowed(){auto st=zaf.getStatus();return !strcmp(diagDevice,"AWG2")&&!nativeStatusSeen&&!st.valid&&recovery.state==RecoveryInhibit::WAIT_STATUS&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!fanTestActive&&!hx.busy()&&!zaf.isArmed()&&!zaf.isBusy()&&!zaf.txMuted()&&!fan.active()&&!fanArmed&&!autoInstall;}
   void publishLan(){
     if(!lan||millis()-lastLan<500)return;lastLan=millis();
     lanproto::Sample s{};s.at=lastLan;s.valid=true;
     auto z=zaf.getStatus();
+    s.equipmentKnown=z.valid&&z.powerKnown;
     s.fault=failedMaintenance||recovery.state==RecoveryInhibit::FAILED||control.state==AutoAWGPolicy::FAULT||zaf.txMuted();
     s.standby=standbyIdle()&&recovery.ready()&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!fanTestActive&&!hx.busy()&&!zaf.isArmed()&&!fan.active();
     if(inlet.temperature.fresh(6000)){float v=corrected(inlet.temperature,TemperatureOffsets::INLET);if(isfinite(v)&&v>=-60&&v<=100)s.temp10=int32_t(lroundf(v*10));}
@@ -349,12 +353,12 @@ private:
     if(!z.valid||!z.powerKnown)s.standby=false;
     lan->publish(s);
   }
-  void lanCommand(unsigned d,const char* c){
+  void lanCommand(unsigned d,const char* c,bool bench=false){
     if(!lan){Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN unavailable\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);return;}
     if(!strcmp(c,"status")){lan->status();return;}
     bool safe=standbyIdle()&&recovery.ready()&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!fanTestActive&&!hx.busy()&&!zaf.isArmed()&&!fan.active();
-    bool ok=false;if(safe){if(!strcmp(c,"clear"))ok=lan->clear(d);else if(!strncmp(c,"peer ",5)){char ip[16],key[65],extra;if(sscanf(c+5,"%15s %64s %c",ip,key,&extra)==2)ok=lan->configure(d,ip,key);memset(key,0,sizeof key);}}
-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN_CONFIG %s\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,ok?"QUEUED; wait for SAVED":"REJECTED; confirmed disarmed standby and valid syntax required");
+    bool ok=false;if(bench?benchProvisionAllowed():safe){if(!strcmp(c,"clear"))ok=lan->clear(d);else if(!strncmp(c,"peer ",5)){char ip[16],key[65],extra;if(sscanf(c+5,"%15s %64s %c",ip,key,&extra)==2)ok=lan->configure(d,ip,key);memset(key,0,sizeof key);}}
+    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN_CONFIG %s\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,ok?"QUEUED; wait for SAVED":"REJECTED; standby or explicit isolated bench provisioning and valid syntax required");
   }
   bool cloudSample(bool test){
     CloudSample s{};s.uptime=millis();s.systemState=systemCode();s.otaState=ota.stateCode();for(auto& v:s.values)v=NAN;
@@ -406,7 +410,7 @@ private:
   }
   void serviceDiag(){
     switch(diagStep++){
-      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.1 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.2 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus();hx.printStatus();break;
       case 9: printAWGControl();break;
@@ -429,6 +433,7 @@ private:
     "bind ROLE ROM, unbind ROLE, tare, cal GRAMS\n"
     "wifi status | reconnect | ssid VALUE | password VALUE | save | clear; time status | sync\n"
     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
+    "AWG2 isolated bench ONLY: bench wifi save | bench lan peer IP KEY | bench health peer IP KEY (or clear). Physically disconnect ZAFRO and disable SUP recovery.\n"
     "sheets status | url VALUE | key VALUE | save | on | off | test\n"
     "ota status | check | on | off | update | acknowledge | auto on/off | event clear\n"
     "sd status | info | mount | unmount | test | files | stress | on | off\n"
@@ -477,7 +482,10 @@ private:
     if(fanTestActive||autoEnablePending){bool readOnly=!strcmp(line,"diag")||!strcmp(line,"diag on")||!strcmp(line,"diag off")||!strcmp(line,"auto status")||!strcmp(line,"zaf status")||!strcmp(line,"zaf stats")||!strcmp(line,"memory")||!strcmp(line,"ota status")||!strcmp(line,"test fan status")||!strcmp(line,"test fan results")||!strcmp(line,"test fan stop");if(!readOnly){Serial.println("Exclusive commissioning/activation operation in progress; use physical disconnect if needed");return;}}
     // Exclusive supervisor ownership of actuator commands and sensor configuration.
     if(control.owned()&&((!strncmp(line,"zaf ",4)&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"zaf raw on")&&strcmp(line,"zaf raw off"))||!strncmp(line,"fan ",4)||!strncmp(line,"bind ",5)||!strncmp(line,"unbind ",7)||!strcmp(line,"tare")||!strcmp(line,"hx tare")||!strncmp(line,"cal ",4)||!strcmp(line,"hx clear"))){Serial.println("AUTO owns actuators and sensor configuration; auto off first");return;}
-    if(!strncmp(line,"health ",7))lanCommand(0,line+7);
+    if(!strcmp(line,"bench wifi save"))Serial.println(benchProvisionAllowed()&&network.saveCredentials()?"WiFi saved; reset to apply":"Bench WiFi save rejected");
+    else if(!strncmp(line,"bench lan ",10))lanCommand(1,line+10,true);
+    else if(!strncmp(line,"bench health ",13))lanCommand(0,line+13,true);
+    else if(!strncmp(line,"health ",7))lanCommand(0,line+7);
     else if(!strncmp(line,"lan ",4))lanCommand(1,line+4);
     else if(!strncmp(line,"test fan ",9))fanTestCommand(line+9);
     else if(!strncmp(line,"auto ",5))awgCommand(line+5);
@@ -524,7 +532,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime();
     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.1 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.7.2 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"stop")&&control.owned()){control.stop(millis());Serial.println("AUTO stop requested: inhibit compressor; fans retained");}
     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}

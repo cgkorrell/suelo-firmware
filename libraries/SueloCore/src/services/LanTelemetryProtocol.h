@@ -20,14 +20,14 @@ inline bool sign(const uint8_t* key,const char* body,char* out,size_t cap){
  encode(raw,32,tag);int n=snprintf(out,cap,"%s %s",body,tag);return n>0&&size_t(n)<cap;
 }
 constexpr int32_t MISSING=INT32_MIN;
-struct Sample {uint32_t at=0;bool valid=false,standby=false,fault=false;int32_t temp10=MISSING,rh10=MISSING,hxGrams=MISSING;};
+struct Sample {uint32_t at=0;bool valid=false,standby=false,fault=false,equipmentKnown=false;int32_t temp10=MISSING,rh10=MISSING,hxGrams=MISSING;};
 inline bool fresh(const Sample& s,uint32_t now){return s.valid&&uint32_t(now-s.at)<=3000;}
-inline const char* healthState(const Sample& s,uint32_t now){return fresh(s,now)&&s.standby&&!s.fault?"OK":"BUSY";}
+inline const char* healthState(const Sample& s,uint32_t now){return fresh(s,now)&&s.equipmentKnown&&s.standby&&!s.fault?"OK":"BUSY";}
 inline bool healthBody(char* out,size_t cap,const char* id,const char* nonce,const char* boot,uint32_t up,const Sample& s,uint32_t now){
  int n=snprintf(out,cap,"SUPH1 R %s %s %s %lu %s",id,nonce,boot,(unsigned long)up,healthState(s,now));return n>0&&size_t(n)<cap;
 }
 inline bool hmiBody(char* out,size_t cap,const char* id,const char* nonce,const char* version,uint32_t build,uint32_t up,const Sample& s,uint32_t now){
- bool f=fresh(s,now);const char* state=!f?"UNKNOWN":s.fault?"FAULT":s.standby?"STANDBY":"BUSY";
+ bool f=fresh(s,now);const char* state=!f?"UNKNOWN":s.fault?"FAULT":!s.equipmentKnown?"UNKNOWN":s.standby?"STANDBY":"BUSY";
  int n=snprintf(out,cap,"HMIT1 R %s %s device=%s version=%s build=%lu uptime_s=%lu schema=1 state=%s",id,nonce,id,version,(unsigned long)build,(unsigned long)up,state);
  if(n<0||size_t(n)>=cap)return false;
  if(f&&s.temp10>=-600&&s.temp10<=1000){int x=snprintf(out+n,cap-n," temp_c10=%ld",(long)s.temp10);if(x<0||size_t(x)>=cap-size_t(n))return false;n+=x;}
