@@ -1,4 +1,5 @@
 #include "../../apps/HMI1/HmiTelemetry.h"
+#include "../../apps/HMI1/HmiUi.h"
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -8,5 +9,16 @@ int main(){Sample a,b;std::string sup="device=SUP1 version=0.5.0 build=50001 arm
  Feed mqtt,lan;mqtt.ingest(a,false);assert(!mqtt.fresh(100));b=a;b.uptime++;b.received=15100;mqtt.ingest(b,false);assert(mqtt.fresh(15100));assert(!mqtt.fresh(60101));lan.ingest(a,true);assert(select(lan,mqtt,15100)==&lan.sample);assert(select(lan,mqtt,55000)==&mqtt.sample);mqtt.offline=true;assert(!select(lan,mqtt,55000));mqtt.clear();assert(!mqtt.fresh(15100));
  std::string awg="schema=1 device=AWG2 version=0.5.0 build=50005 uptime_s=40 state=PRODUCING temp_c10=-51 rh_pct10=699 water_ml_today=1820";assert(parse(2,awg.c_str(),awg.size(),200,a));assert(a.temp10==-51&&a.rh10==699&&a.waterMl==1820);assert(a.solarW==INT32_MIN);assert(!parse(3,awg.c_str(),awg.size(),200,b));awg+=" soc_pct10=9999";assert(parse(2,awg.c_str(),awg.size(),200,a)&&a.soc10==INT32_MIN);
  std::string invalid="schema=1 device=AWG2 version=0.5.0 build=4294967296 uptime_s=40 state=OK";assert(!parse(2,invalid.c_str(),invalid.size(),200,b));a.received=UINT32_MAX-100;lan.ingest(a,true);assert(lan.fresh(100));
- std::cout<<"PASS HMI telemetry parsing, target check, missing/range fields, retained baseline, stale timeout, offline, LAN preference, timer wrap\n";
+ // Legacy AWG2 remains compatible; optional fields are individually validated.
+ std::string legacy="schema=1 device=AWG2 version=0.6.2 build=60201 uptime_s=40 state=UNKNOWN temp_c10=44 rh_pct10=910";
+ assert(parse(2,legacy.c_str(),legacy.size(),100,a));assert(a.temp10==44&&a.rh10==910&&a.waterMl==INT32_MIN&&a.hxGrams==INT32_MIN&&a.outletTemp10==INT32_MIN);
+ std::string expanded=legacy+" outlet_c10=53 outlet_rh_pct10=800 dew_c10=31 evap_c10=-25 comp_c10=400 earth_c10=123 hx_g=0 rssi_dbm=-57";
+ assert(parse(2,expanded.c_str(),expanded.size(),101,b));assert(b.outletTemp10==53&&b.outletRh10==800&&b.dew10==31&&b.evap10==-25&&b.comp10==400&&b.earth10==123&&b.hxGrams==0&&b.rssi==-57&&b.waterMl==INT32_MIN);
+ expanded=legacy+" outlet_rh_pct10=1001 hx_g=-1000001 rssi_dbm=5";assert(parse(2,expanded.c_str(),expanded.size(),102,b));assert(b.outletRh10==INT32_MIN&&b.hxGrams==INT32_MIN&&b.rssi==INT32_MIN);
+ assert(parse(0,sup.c_str(),sup.size(),100,a)&&a.resetValid[0]&&a.resetValid[1]);std::string noResets="device=SUP1 version=0.5.0 build=50001 uptime_s=100 armed=0 remote=0 mask=0 fault=0";assert(parse(0,noResets.c_str(),noResets.size(),100,a)&&!a.resetValid[0]&&!a.resetValid[1]);
+ assert(linkState(false,true,false,false,false)==Link::UNCONFIGURED);assert(linkState(true,true,false,false,false)==Link::WAITING);assert(linkState(true,true,true,true,false)==Link::FRESH);assert(linkState(true,true,false,true,false)==Link::STALE);assert(linkState(true,false,false,true,false)==Link::OFFLINE);assert(linkState(true,true,false,true,true)==Link::OFFLINE);
+ assert(equipmentTone("UNKNOWN")==Tone::WARN&&equipmentTone("BUSY")==Tone::WARN&&equipmentTone("FAULT")==Tone::BAD&&equipmentTone("STANDBY")==Tone::GOOD);
+ assert(touchPage(HOME,20,50)==AWG1_DETAIL&&touchPage(HOME,300,50)==AWG2_DETAIL&&touchPage(HOME,20,180)==POWER&&touchPage(HOME,300,180)==SUP_DETAIL);
+ assert(touchPage(HOME,240,50)==HOME&&touchPage(HOME,300,147)==HOME&&touchPage(WATER,20,180)==AWG2_DETAIL&&touchPage(AWG2_DETAIL,10,280)==HOME&&touchPage(SYSTEM,25,190)==SYSTEM&&navPage(SUP_DETAIL)==HOME);
+ std::cout<<"PASS HMI telemetry parsing, target check, missing/range fields, retained baseline, stale timeout, offline, LAN preference, timer wrap, legacy/optional fields, reset validity, status colors, touch routing\n";
 }

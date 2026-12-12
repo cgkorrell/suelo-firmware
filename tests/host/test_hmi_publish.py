@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as td:
     build=p/'build'; build.mkdir(); (build/'HMI1.ino.bin').write_bytes(b'\xe9hmi-test')
     subprocess.run([sys.executable,'tools/make_ota_manifest.py','HMI1',str(build)],cwd=p,check=True)
     dist=p/'distribution';dist.mkdir();src=build/'ota-publish';m=read_manifest(src/'manifest.txt','HMI1')
-    assert m['build']=='10001' and m['version']=='0.1.0'
+    assert m['build']=='20001' and m['version']=='0.2.0'
     publish(src,dist,'HMI1');assert (dist/'HMI1'/m['file']).read_bytes()==b'\xe9hmi-test'
     for other in ('SUP1','AWG1','AWG2'):
         try:publish(src,dist,other)
