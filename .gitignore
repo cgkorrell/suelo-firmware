@@ -15,3 +15,11 @@ build/
 *.log
 __pycache__/
 *.pyc
+
+# Local development artifacts
+/patches/
+/builds/
+/qualification/
+/backups/
+/archive/
+/diagnostics/
