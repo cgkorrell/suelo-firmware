@@ -51,6 +51,17 @@ jobs:
           /tmp/sup-ota-test
           python3 tests/host/test_sup_publish.py
 
+      - name: Test SUP1 supervision and heartbeat simulator
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_sup_supervision.cpp -o /tmp/sup-supervision-test
+          /tmp/sup-supervision-test
+          python3 tests/host/test_sup_health_sim.py
+          if ! pkg-config --exists openssl; then sudo apt-get update && sudo apt-get install -y libssl-dev; fi
+          g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_sup_health_monitor.cpp -lcrypto -o /tmp/sup-health-test
+          /tmp/sup-health-test
+          g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_sup_health_companion.cpp -lcrypto -o /tmp/sup-companion-test
+          /tmp/sup-companion-test
+
       - name: Test cooperative HTTP body decoder
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_small_http_body.cpp -o /tmp/http-body-test

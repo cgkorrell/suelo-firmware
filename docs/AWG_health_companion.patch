@@ -1,0 +1,60 @@
+--- a/libraries/SueloCore/src/controllers/BenchAWG.h
++++ b/libraries/SueloCore/src/controllers/BenchAWG.h
+@@ -2,6 +2,7 @@
+ #include <Wire.h>
+ #include <Preferences.h>
+ #include "../services/OtaInstaller.h"
++#include "../services/SupHealthResponder.h"
+ #include "../services/OtaAutoPolicy.h"
+ #include <esp_ota_ops.h>
+ #include <esp_random.h>
+@@ -34,7 +35,7 @@
+ class BenchAWG {
+ public:
+   void begin(const AWGPins& p,const char* id){
+-    wirePins=p;snprintf(diagDevice,sizeof diagDevice,"%s",id);
++    wirePins=p;snprintf(diagDevice,sizeof diagDevice,"%s",id);supHealth.begin(id);
+     fan.begin(p.fan);
+     if(!registry.load(id))Serial.println("Registry persistence unavailable");
+     wireRetry=millis()-2000;
+@@ -75,12 +76,15 @@
+     if(wirePins.jfan>=0)earth.update();
+     hx.update(standbyIdle());fan.update();zaf.update();if(zaf.pairPending())return;
+     serviceFanTest();serviceAWG();zaf.update();if(zaf.pairPending())return;
++    supHealth.service(maintenance||bootPending||failedMaintenance||requested||fanTestActive||autoEnablePending||control.owned()||zaf.isBusy(),supHealthSafe());
+     if(!maintenance&&!bootPending&&sheets.samplingEnabled()&&millis()-lastCloud>=60000){lastCloud=millis();cloudSample(false);}
+     if(diagPeriodic&&!diagStep&&millis()-lastDiag>=300000)diagStep=1;
+     if(diagStep){serviceDiag();return;}
+     if(telemetry&&millis()-lastPrint>=SystemConfig::PRINT_INTERVAL_MS){lastPrint=millis();report();}
+   }
+ private:
++  SupHealthResponder supHealth;
++  bool supHealthSafe(){auto s=zaf.getStatus();return !maintenance&&!bootPending&&!failedMaintenance&&!requested&&!fanTestActive&&!autoEnablePending&&!control.owned()&&recovery.ready()&&s.valid&&s.ageMs<1000&&s.powerKnown&&!s.powerOn&&!s.relayReported&&!zaf.isBusy();}
+   AWGPins wirePins{};bool wireReady=false,telemetry=true,fanArmed=false;
+   uint32_t wireRetry=0,lastPrint=0,lastDiag=0;
+   char diagDevice[12]{};uint8_t diagStep=0;bool diagPeriodic=false;
+@@ -399,6 +403,7 @@
+     "test fan start/status/stop/results (60 min, inhibited fan-only test)\n"
+     "bind ROLE ROM, unbind ROLE, tare, cal GRAMS\n"
+     "wifi status | reconnect | ssid VALUE | password VALUE | save | clear; time status | sync\n"
++    "sup health status | peer IP KEY | clear | request | cancel (bench only)\n"
+     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
+     "sheets status | url VALUE | key VALUE | save | on | off | test\n"
+     "ota status | check | on | off | update | acknowledge | auto on/off | event clear\n"
+@@ -440,6 +445,16 @@
+   }
+   void command(){
+     Serial.printf("CMD seq=%lu uptime_ms=%lu\n",(unsigned long)++commandCount,(unsigned long)millis());
++    if(!strncmp(line,"sup health ",11)){
++      const char* c=line+11;
++      if(!strcmp(c,"status")){Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu\n",diagDevice,OTAConfig::VERSION,(unsigned long)OTAConfig::BUILD);supHealth.status();return;}
++      if(!strcmp(c,"cancel")){supHealth.cancel();Serial.println("SUP_HEALTH request cancelled");return;}
++      if(!supHealthSafe()){Serial.println("SUP_HEALTH rejected: need fresh standby and no maintenance/auto ownership");return;}
++      if(!strcmp(c,"clear")){Serial.println(supHealth.clear()?"SUP_HEALTH cleared":"SUP_HEALTH clear failed");return;}
++      if(!strcmp(c,"request")){Serial.println(supHealth.requestRestart(true)?"SUP_HEALTH bench request armed for 60 s":"SUP_HEALTH request rejected");return;}
++      char ip[40],key[65],extra;if(sscanf(c,"peer %39s %64s %c",ip,key,&extra)==2){Serial.println(supHealth.configure(ip,key)?"SUP_HEALTH peer saved; key hidden":"SUP_HEALTH peer rejected");return;}
++      Serial.println("sup health status | peer IP KEY | clear | request | cancel");return;
++    }
+     if((maintenance||bootPending)&&strcmp(line,"ota status")&&strcmp(line,"memory")&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"serial stats")&&strcmp(line,"telemetry off")&&strcmp(line,"sd status")&&strcmp(line,"diag")){Serial.println("OTA maintenance: command locked; physical disconnect if needed");return;}
+     if(failedMaintenance&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){Serial.println("OTA failure latch; inspect and acknowledge first");return;}
+     if(!recovery.ready()&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){Serial.println("Recovery inhibition not confirmed; inspect diag before enabling compressor");return;}
