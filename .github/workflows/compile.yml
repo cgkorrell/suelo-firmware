@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [AWG1, AWG2, PMON, SUP1]
+        app: [AWG1, AWG2, PMON, SUP1, HMI1]
 
     steps:
       - uses: actions/checkout@v4
@@ -30,6 +30,19 @@ jobs:
           arduino-cli lib install "OneWire@2.3.8"
           arduino-cli lib install "HX711 Arduino Library@0.7.5"
           arduino-cli lib install "PubSubClient@2.8"
+
+      - name: Install HMI graphics library
+        if: matrix.app == 'HMI1'
+        run: arduino-cli lib install "LovyanGFX@1.2.32"
+
+      - name: Test HMI telemetry and publication
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_hmi_telemetry.cpp -o /tmp/hmi-test
+          /tmp/hmi-test
+          python3 tests/host/test_hmi_publish.py
+          if ! pkg-config --exists openssl; then sudo apt-get update && sudo apt-get install -y libssl-dev; fi
+          g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_hmi_local.cpp -lcrypto -o /tmp/hmi-local-test
+          /tmp/hmi-local-test
 
       - name: Test cloud receiver
         run: |
