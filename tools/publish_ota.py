@@ -23,7 +23,7 @@ def read_manifest(path, device):
 
 
 def publish(source, distribution, device):
-    if device not in ('AWG1','AWG2','SUP1'):
+    if device not in ('AWG1','AWG2','SUP1','HMI1'):
         raise ValueError('unsupported target')
     manifest=source/'manifest.txt'; m=read_manifest(manifest,device)
     binary=source/m['file']; data=binary.read_bytes()
