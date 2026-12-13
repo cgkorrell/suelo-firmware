@@ -83,6 +83,8 @@ jobs:
           /tmp/sup-health-test
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_sup_health_companion.cpp -lcrypto -o /tmp/sup-companion-test
           /tmp/sup-companion-test
+          g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_awg_lan_protocol.cpp -lcrypto -o /tmp/awg-lan-test
+          /tmp/awg-lan-test
 
       - name: Test cooperative HTTP body decoder
         run: |
@@ -126,6 +128,11 @@ jobs:
           /tmp/sensor-guards-test
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/hx_stubs -Ilibraries/SueloCore/src tests/host/test_hx711_driver.cpp libraries/SueloCore/src/drivers/HX711Driver.cpp -o /tmp/hx-driver-test
           /tmp/hx-driver-test
+
+      - name: Test serial command buffer
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_serial_command_buffer.cpp -o /tmp/serial-test
+          /tmp/serial-test
 
       - name: Reject private configuration in CI
         run: |

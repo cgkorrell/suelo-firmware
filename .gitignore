@@ -10,3 +10,16 @@ build/
 **/PrivateConfig.h
 
 *.map
+
+# Local diagnostic output
+*.log
+__pycache__/
+*.pyc
+
+# Local development artifacts
+/patches/
+/builds/
+/qualification/
+/backups/
+/archive/
+/diagnostics/

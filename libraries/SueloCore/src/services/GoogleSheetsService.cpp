@@ -13,6 +13,11 @@ namespace {constexpr uint32_t MAGIC=0x53485401;}
 bool GoogleSheetsService::validUrl(const char* s){const char* prefix="https://script.google.com/macros/s/";if(!s||strncmp(s,prefix,strlen(prefix)))return false;size_t n=strlen(s);if(n>=256||n<=strlen(prefix)+5||strcmp(s+n-5,"/exec"))return false;for(const char* p=s+strlen(prefix);p<s+n-5;++p)if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='_'||*p=='-'))return false;return true;}
 bool GoogleSheetsService::validKey(const char* s){if(!s||strlen(s)!=64)return false;for(;*s;++s)if(!((*s>='0'&&*s<='9')||(*s>='a'&&*s<='f')))return false;return true;}
 bool GoogleSheetsService::begin(const char* device,ConnectivityService& net,SdService& storage,bool storageAvailable){
+  return begin(device,net,storage,storageAvailable,OTAConfig::VERSION,OTAConfig::BUILD);
+}
+bool GoogleSheetsService::begin(const char* device,ConnectivityService& net,SdService& storage,bool storageAvailable,const char* version,uint32_t build){
+  if(!version||!version[0]||strlen(version)>=sizeof firmwareVersion||!build)return false;
+  strcpy(firmwareVersion,version);firmwareBuild=build;
   if(!device||strlen(device)>=sizeof id||strlen(device)+6>=sizeof ns)return false;strcpy(id,device);snprintf(ns,sizeof ns,"sheet_%.9s",id);network=&net;sd=&storage;storageSupported=storageAvailable&&journal.begin(device);
   snprintf(boot,sizeof boot,"%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random());
   Preferences p;if(p.begin(ns,true)){if(p.getBytesLength("cfg")==sizeof config)p.getBytes("cfg",&config,sizeof config);p.end();}
@@ -33,7 +38,7 @@ bool GoogleSheetsService::enqueue(CloudSample s,bool test){
   if(!queue||(pendingReboot&&!storageEnabled.load())||gate.load()==2||(!test&&!samplingEnabled())||(test&&!ready&&!storageEnabled.load()))return false;
   if(seq==UINT32_MAX){++lost;return false;}
   snprintf(s.recordId,sizeof s.recordId,"%s-%s-%lu",id,boot,(unsigned long)++seq);
-  strncpy(s.firmware,OTAConfig::VERSION,sizeof s.firmware-1);s.build=OTAConfig::BUILD;
+  strncpy(s.firmware,firmwareVersion,sizeof s.firmware-1);s.build=firmwareBuild;
   s.uptime=uint64_t(esp_timer_get_time())/1000;
   s.utc[0]=0;s.timeQuality=0;
   if(network->clockSynced()&&ConnectivityService::utc(s.utc,sizeof s.utc))s.timeQuality=network->connected()?1:2;

@@ -1,4 +1,26 @@
+## 0.8.0 — multi-device monitoring candidate
+- Extend read-only LAN telemetry with independently valid AWG measurements and SUP1 supervision snapshots.
+- Enable AWG1 LAN monitoring; retain all existing standby, actuator and restart guards. SUP1 serves HMI only.
+- No daily water estimate fabricated. Hardware and timing qualification pending.
+
+## 0.7.2
+- Explicit isolated AWG2 bench provisioning for Wi-Fi and authenticated LAN peers; normal standby gates unchanged. HMI reports UNKNOWN when native equipment status is unknown.
+
 # SueloCore changelog
+
+## 0.7.1 — serial qualification candidate
+
+- Bounded serial parser, whitespace normalization, invalid-byte rejection and credential-safe counters.
+- Quiet fresh-install default; volatile reporting interval; existing preferences preserved.
+- Root cause of build 60001 rejection not yet established; hardware qualification required.
+
+## 0.7.0 — AWG2 LAN integration candidate
+
+- Add explicit application identity for AWG OTA polling, installation, diagnostics and new cloud samples; retain legacy overloads and existing AWG1 identity.
+- Add optional AWG2-only read-only authenticated LAN responders for SUP1 and HMI1; isolated low-priority worker, no control or automatic restart request path.
+- Preserve control policy, AWG1 hardware profile, sensor/SD data format and existing NVS configuration. AWG2 SD profile follows prior wiring plan, with default mounting off if no preference is saved; tipping input remains disabled.
+- Report fresh calibrated HX711 mass in grams as an optional LAN field; no inferred daily production.
+- Real target, timing and OTA qualification pending.
 
 ## 0.6.0 — proposed baseline, December 2026
 

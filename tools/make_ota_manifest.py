@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib, re, shutil, sys
 app=sys.argv[1]; folder=Path(sys.argv[2])
 if app not in ('AWG1','AWG2','SUP1','HMI1'): raise SystemExit('Unsupported OTA device')
-config=Path({'SUP1':'apps/SUP1/SupVersion.h','HMI1':'apps/HMI1/HmiVersion.h'}.get(app,'libraries/SueloCore/src/config/OTAConfig.h')).read_text()
+config=Path({'SUP1':'apps/SUP1/SupVersion.h','HMI1':'apps/HMI1/HmiVersion.h','AWG1':'apps/AWG1/AwgVersion.h','AWG2':'apps/AWG2/AwgVersion.h'}.get(app,'libraries/SueloCore/src/config/OTAConfig.h')).read_text()
 version=re.search(r'VERSION\[\]="([A-Za-z0-9._-]+)"',config).group(1)
 build=int(re.search(r'BUILD=(\d+)',config).group(1))
 for p in Path('.').rglob('PrivateConfig.h'):

@@ -8,7 +8,10 @@
 #include <cstring>
 namespace suelo {
 bool OtaPollService::begin(const char* device,ConnectivityService& net){
-  network=&net;return start(device,OTAConfig::VERSION,OTAConfig::BUILD);
+  return begin(device,net,OTAConfig::VERSION,OTAConfig::BUILD);
+}
+bool OtaPollService::begin(const char* device,ConnectivityService& net,const char* version,uint32_t build){
+  network=&net;return start(device,version,build);
 }
 bool OtaPollService::begin(const char* device,const char* version,uint32_t build,bool (*connected)(),bool (*clockSynced)()){
   if(!connected||!clockSynced)return false;

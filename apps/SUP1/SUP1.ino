@@ -20,6 +20,8 @@
 #include "SupOtaPolicy.h"
 #include <SueloCore.h>
 #include "SupHealth.h"
+#include <services/AwgLanService.h>
+suelo::AwgLanService hmiLan;
 #include <esp_heap_caps.h>
 #include <services/OtaPollService.h>
 #include <services/OtaInstaller.h>
@@ -418,6 +420,7 @@ void help() {
   Serial.println("Commands: help | version | status | diag | arm | disarm | reset awg1 | reset awg2 | remote on | remote off");
   Serial.println("wifi ssid VALUE | wifi password VALUE | mqtt host VALUE | mqtt user VALUE | mqtt password VALUE");
   Serial.println("config save | config cancel | config clear | reboot | maintenance on | maintenance off");
+  Serial.println("lan peer IP KEY | lan clear | lan status (local HMI only, policy off/disarmed)");
   Serial.println("ota status | ota check | ota update | ota on | ota off | ota auto on | ota auto off | ota acknowledge");
   Serial.println("Config applies on reboot. Persistent remote policy is opt-in. policy awg2 | policy off | fault clear (local, disarmed).");
   Serial.println("fault status | policy status | recovery on/off/status | health awg1/awg2 IP KEY | health clear awg1/awg2 | health status | watchdog on/off/status | memory");
@@ -428,7 +431,26 @@ bool stageValue(const String& s,const char* prefix,char* dest,size_t cap,bool al
   if(v.length()>=cap || (!allowEmpty && v.isEmpty())) { Serial.println("CONFIG_REJECT invalid length"); return true; }
   memset(dest,0,cap); memcpy(dest,v.c_str(),v.length()); configDirty=true; Serial.println("CONFIG staged (value hidden); config save then reboot"); return true;
 }
+// This interface is local serial configuration only; no relay/control callbacks.
+void hmiLanCommand(const String& s){
+  if(s=="lan status"){hmiLan.status();return;}
+  if(armed||remoteEnabled||autoPending||policy.mask||pulseChannel>=0||otaBlocked()||otaRequested||targetVerifyPending()){Serial.println("HMI_LAN_REJECT disarm, policy off, idle required");return;}
+  bool ok=false;
+  if(s=="lan clear")ok=hmiLan.clear(1);
+  else {char ip[16],key[65],extra;if(sscanf(s.c_str(),"lan peer %15s %64s %c",ip,key,&extra)==2)ok=hmiLan.configure(1,ip,key);memset(key,0,sizeof key);}
+  Serial.println(ok?"HMI_LAN QUEUED; wait for SAVED":"HMI_LAN_REJECT syntax or unavailable");
+}
+void publishHmiLan(){
+  static uint32_t last=0;uint32_t now=millis();if(now-last<500)return;last=now;
+  suelo::lanproto::Sample s{};s.at=now;s.valid=true;s.fault=feedbackFault||!hardwareOK||!storageOK||!healthStorageOK;
+  s.supArmed=armed;s.supRemote=remoteEnabled;s.supMask=uint8_t(policy.mask&3);s.supWatchdog=watchdogOpted;s.supCountsValid=storageOK;
+  for(int i=0;i<2;i++){const auto& t=health.t[i];s.supResets[i]=policy.counts[i];bool fresh=health.fresh(i,now);s.supAge[i]=t.seen?uint32_t(now-t.received):UINT32_MAX;
+    // 0 unconfigured, 1 waiting/stale, 2 fresh OK, 3 fresh BUSY, 4 fresh RESTART_SAFE.
+    s.supHealth[i]=!t.configured?0:!fresh?1:t.state==suphealth::HealthState::OK?2:t.state==suphealth::HealthState::BUSY?3:t.state==suphealth::HealthState::RESTART_SAFE?4:1;}
+  hmiLan.publish(s);
+}
 void serialCommand(const String& s) {
+  if(s.startsWith("lan ")){hmiLanCommand(s);return;}
   if(s=="help") { help(); return; }
   if(s=="version") { Serial.printf("DEVICE=SUP1 VERSION=%s BUILD=%u\n",VERSION,BUILD); return; }
   if(s=="status" || s=="diag") { printStatus(); return; }
@@ -600,6 +622,7 @@ void setup() {
   mqtt.setServer(cfg.host,8883); mqtt.setCallback(onMessage); mqtt.setKeepAlive(30); mqtt.setSocketTimeout(5);
   if(!mqtt.setBufferSize(1024)) { hardwareOK=false; Serial.println("MQTT buffer allocation failed; reset disabled"); }
   recoveryLoad();healthStorageOK=health.load();
+  if(!hmiLan.begin("SUP1",VERSION,BUILD))Serial.println("HMI LAN unavailable; supervisor control unchanged");
   otaRestore();
   if(otaBlocked())autoPending=false;
   otaReady=suelo::HttpsTransport::begin()&&otaPoll.begin("SUP1",VERSION,BUILD,otaOnline,otaClock)&&otaInstaller.begin();
@@ -618,5 +641,6 @@ void loop() {
   }
   if(pulseChannel<0) serviceNetwork();
   if(pulseChannel<0) serviceHealth();
+  if(pulseChannel<0&&!otaBlocked()&&!otaRequested)publishHmiLan();
   delay(2);
 }
