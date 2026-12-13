@@ -45,7 +45,23 @@ private:
     lastMqttState.store(mqtt.state());lastTlsError.store(code);phase.store(p);
     Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT_FAIL phase=%s attempt=%lu mqtt_state=%d tls=%d detail=%s heap=%lu\n",id,version,(unsigned long)build,phaseName(p),(unsigned long)attempts.load(),lastMqttState.load(),code,detail,(unsigned long)ESP.getFreeHeap());
   }
-  WiFiClientSecure tls;
+  // PubSubClient 2.8 busy-polls available() during CONNECT. On the
+  // core-0 worker this can starve IDLE0 and trip the task watchdog.
+  class MqttTlsClient : public WiFiClientSecure {
+  public:
+    int available() override {
+      const int n=WiFiClientSecure::available();
+      if(n<=0)vTaskDelay(1);
+      return n;
+    }
+    using WiFiClientSecure::write;
+    size_t write(const uint8_t* data,size_t len) override {
+      const size_t sent=WiFiClientSecure::write(data,len);
+      if(sent!=len)Serial.printf("MQTT_TLS_SHORT_WRITE sent=%u expected=%u\n",(unsigned)sent,(unsigned)len);
+      return sent;
+    }
+  };
+  MqttTlsClient tls;
   PubSubClient mqtt{tls};
   awgmqtt::Gate gate;
   Snapshot latest{};

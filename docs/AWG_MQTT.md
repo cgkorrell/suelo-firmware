@@ -1,4 +1,4 @@
-# AWG direct MQTT control (0.7.2 / 70201)
+# AWG direct MQTT control (0.7.3 / 70301)
 AWG2 first; do not install on operating AWG1 until AWG2 passes. SUP1 remains reset authority. HMI1 and WP1 unchanged.
 
 Use the existing EMQX TLS broker, port 8883. Create separate AWG1/AWG2 credentials, each allowed to subscribe only to its own cmd and publish only to its own status, event, diag, availability. Admin may publish commands and read status. No retained commands. Clean session. No secrets in Git or chat.

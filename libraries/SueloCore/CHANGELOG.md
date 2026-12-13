@@ -1,3 +1,7 @@
+## 0.9.3 — AWG MQTT watchdog fix
+- Yield one FreeRTOS tick when the TLS receive buffer is empty, preventing PubSubClient 2.8 CONNECT busy polling from starving the core-0 idle task. Keep the task watchdog enabled.
+- Log short TLS writes without logging credentials or packet contents. No changes to broker, trust anchors, native control, or OTA.
+
 ## 0.9.2 — AWG MQTT staged connection
 - Establish and report the verified TLS connection separately from MQTT CONNECT/CONNACK, with timings and heap at TLS success.
 - Match SUP1's five-second MQTT socket timeout. Preserve existing CA, broker, credentials, command guards and OTA behavior.
