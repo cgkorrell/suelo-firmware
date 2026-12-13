@@ -17,6 +17,7 @@
 #include <atomic>
 #include "broker_ca.h"
 #include "SupVersion.h"
+#include "SupCommandPolicy.h"
 #include "SupOtaPolicy.h"
 #include <SueloCore.h>
 #include "SupHealth.h"
@@ -193,6 +194,7 @@ const char* pulseBlocker() {
   if (!hardwareOK) return "hardware_init_failed";
   if (feedbackFault || feedbackActive(0) || feedbackActive(1)) return "feedback_fault_or_not_resting";
   if (!armed) return "disarmed";
+  if (!policy.mask) return "target_not_allowed";
   if (pulseChannel>=0) return "busy";
   if (targetVerifyPending()) return "target_verification_pending";
   if (hasPulsed && !elapsed(lastPulseEnd,COOLDOWN_MS)) return "cooldown";
@@ -200,7 +202,7 @@ const char* pulseBlocker() {
 }
 bool startPulse(int ch, const char* source) {
   if (ch<0 || ch>1) return false;
-  if (ch==0) { Serial.println("RESET_REJECT reason=awg1_service_lock"); return false; }
+  if (!supcmd::targetAllowed(policy.mask,ch)) { Serial.println("RESET_REJECT reason=target_not_allowed"); return false; }
   if (const char* why=pulseBlocker()) { Serial.printf("RESET_REJECT reason=%s\n",why); return false; }
   invalidateToken(); outputsOff();
   policy.inFlight=ch+1;
@@ -369,13 +371,13 @@ bool recoveryCommand(const String& s,bool remote){
   if(!remote)return false;
   if(!s.startsWith("fault clear ")&&!s.startsWith("policy "))return false;
   const bool clear=s.startsWith("fault clear "),on=s.startsWith("policy awg2 "),off=s.startsWith("policy off ");
-  if(!clear&&!on&&!off){rejectRemote("policy_awg1_locked_or_invalid");return true;}
+  if(!clear&&!on&&!off){rejectRemote("policy_local_only_or_invalid");return true;}
   if(!consumeRecovery(s.substring(clear?12:on?12:11))){rejectRemote("invalid_recovery_token");return true;}
   if(off){if(otaInstalling||otaBootPending||pulseChannel>=0||!storageOK){rejectRemote("policy_off_interlock");return true;}armed=false;remoteEnabled=false;autoPending=false;watchdogOpted=false;maintenance=false;invalidateToken();policy.mask=0;if(savePolicy())event("REMOTE_POLICY_OFF; disarmed");else rejectRemote("policy_storage");return true;}
   if(!recoverySafe()){rejectRemote("recovery_interlock");return true;}
   if(clear){if(!feedbackFault||!suphealth::recoverable(policy.reason)){rejectRemote("fault_requires_local_inspection");return true;}if(clearFeedbackFault())event("REMOTE_FAULT_CLEAR; policy OFF; disarmed");else rejectRemote("fault_storage");return true;}
   if(feedbackFault||policy.fault||policy.mask){rejectRemote("policy_reauthorization_interlock");return true;}
-  policy.mask=2;if(!savePolicy()){rejectRemote("policy_storage");return true;}armed=true;remoteEnabled=true;invalidateToken();event("REMOTE_POLICY_AWG2; armed; service lock retained");return true;
+  policy.mask=2;if(!savePolicy()){rejectRemote("policy_storage");return true;}armed=true;remoteEnabled=true;invalidateToken();event("REMOTE_POLICY_AWG2; armed; AWG1 remains unauthorized");return true;
 }
 void healthReport(bool remote){
   uint32_t now=millis();for(int i=0;i<2;i++){auto& t=health.t[i];char out[420];snprintf(out,sizeof out,"DEVICE=SUP1 VERSION=%s BUILD=%u HEALTH target=%s configured=%d storage_ok=%d ip=%s fresh=%d age_ms=%lu state=%s boot=%s uptime_s=%lu accepted=%lu rejected=%lu restart_requests=%u target_boot=%s watchdog_opt=%d watchdog_spent=%d",VERSION,BUILD,TARGETS[i],t.configured,healthStorageOK,t.configured?t.ip.toString().c_str():"NONE",health.fresh(i,now),(unsigned long)(t.seen?uint32_t(now-t.received):UINT32_MAX),suphealth::stateName(t.state),t.boot[0]?t.boot:"NONE",(unsigned long)t.uptime,(unsigned long)t.accepted,(unsigned long)t.rejected,unsigned(t.requests),suphealth::resultName(t.result),watchdogOpted,watchdogSpent);
@@ -403,7 +405,7 @@ void printStatus() {
   Serial.println("===== SUP1 DIAGNOSTICS BEGIN =====");
   Serial.printf("DEVICE=SUP1 VERSION=%s BUILD=%u RESET=%d UPTIME_MS=%lu\n",VERSION,BUILD,int(esp_reset_reason()),(unsigned long)(esp_timer_get_time()/1000));
   Serial.printf("RELAY awg1_gpio=21 awg2_gpio=25 active=%d hardware_ok=%d armed=%d active_target=%s pulse_ms=%lu cooldown_ms=%lu\n",ACTIVE,hardwareOK,armed,pulseChannel<0?"NONE":TARGETS[pulseChannel],(unsigned long)PULSE_MS,(unsigned long)COOLDOWN_MS);
-  Serial.printf("FEEDBACK awg1_service_lock=1 fault_latched=%d settle_ms=%lu debounce_ms=%lu\n",feedbackFault,(unsigned long)SETTLE_MS,(unsigned long)DEBOUNCE_MS);
+  Serial.printf("FEEDBACK awg1_service_lock=%d fault_latched=%d settle_ms=%lu debounce_ms=%lu\n",!supcmd::targetAllowed(policy.mask,0),feedbackFault,(unsigned long)SETTLE_MS,(unsigned long)DEBOUNCE_MS);
   for(int i=0;i<2;i++) Serial.printf("CONTACT target=%s gpio=%d mode=%s level=%d commanded=%s raw=%s stable=%s passed=%lu failed=%lu close_ms=%ld open_ms=%ld closed_ms=%ld\n",TARGETS[i],int(FB[i]),feedbackMode(i),gpio_get_level(FB[i]),pulseChannel==i&&!releasing?"ON":"OFF",feedbackActive(i)?"ACTUATED":"RESTING",stableClosed[i]?"ACTUATED":"RESTING",(unsigned long)passed[i],(unsigned long)failed[i],(long)closeLatency[i],(long)openLatency[i],(long)closedDuration[i]);
   Serial.printf("RESET_COUNT AWG1=%lu AWG2=%lu remote_rejected=%lu\n",(unsigned long)resetCount[0],(unsigned long)resetCount[1],(unsigned long)remoteRejected);
   Serial.printf("WIFI configured=%d connected=%d IP=%s RSSI=%d attempts=%lu\n",wifiConfigured(),WiFi.status()==WL_CONNECTED,WiFi.localIP().toString().c_str(),WiFi.status()==WL_CONNECTED?WiFi.RSSI():0,(unsigned long)wifiAttempts);
@@ -422,8 +424,9 @@ void help() {
   Serial.println("config save | config cancel | config clear | reboot | maintenance on | maintenance off");
   Serial.println("lan peer IP KEY | lan clear | lan status (local HMI only, policy off/disarmed)");
   Serial.println("ota status | ota check | ota update | ota on | ota off | ota auto on | ota auto off | ota acknowledge");
-  Serial.println("Config applies on reboot. Persistent remote policy is opt-in. policy awg2 | policy off | fault clear (local, disarmed).");
+  Serial.println("Config applies on reboot. Target policy (serial and MQTT): policy off | policy awg1 | policy awg2 | policy both; fault clear (local, disarmed).");
   Serial.println("fault status | policy status | recovery on/off/status | health awg1/awg2 IP KEY | health clear awg1/awg2 | health status | watchdog on/off/status | memory");
+  Serial.println("MQTT disarm: current boot only; use existing recovery-token policy off for persistent disable. AWG1/both authorization local only.");
 }
 bool stageValue(const String& s,const char* prefix,char* dest,size_t cap,bool allowEmpty) {
   if(!s.startsWith(prefix)) return false;
@@ -449,6 +452,9 @@ void publishHmiLan(){
     s.supHealth[i]=!t.configured?0:!fresh?1:t.state==suphealth::HealthState::OK?2:t.state==suphealth::HealthState::BUSY?3:t.state==suphealth::HealthState::RESTART_SAFE?4:1;}
   hmiLan.publish(s);
 }
+void disarmForBoot() {
+  autoPending=false; armed=false; remoteEnabled=false; watchdogOpted=false; maintenance=false; revokeRecovery(); invalidateToken();
+}
 void serialCommand(const String& s) {
   if(s.startsWith("lan ")){hmiLanCommand(s);return;}
   if(s=="help") { help(); return; }
@@ -458,7 +464,7 @@ void serialCommand(const String& s) {
   if(otaCommand(s,false)||recoveryCommand(s,false)||healthCommand(s,false))return;
   if(otaBlocked()&&s!="disarm"&&s!="remote off"&&!(s=="fault clear"&&!otaInstalling)){Serial.println("COMMAND_REJECT ota_interlock");return;}
   if(s=="arm") { if(!hardwareOK || !storageOK || feedbackFault || !elapsed(bootAt,STARTUP_MS) || feedbackActive(0) || feedbackActive(1)) { Serial.println("ARM_REJECT hardware or contact error"); return; } maintenance=false; invalidateToken(); armed=true; statusDirty=true; Serial.println("RESET ARMED for this boot"); return; }
-  if(s=="disarm") { autoPending=false; armed=false; remoteEnabled=false; watchdogOpted=false;revokeRecovery();invalidateToken(); Serial.println("DISARMED; any active one-second pulse will finish"); return; }
+  if(s=="disarm") { disarmForBoot(); Serial.println("DISARMED; any active one-second pulse will finish"); return; }
   if(s=="remote off") { autoPending=false; remoteEnabled=false;watchdogOpted=false;revokeRecovery();invalidateToken(); Serial.println("REMOTE OFF"); return; }
   if(s=="remote on") {
     if(!armed || !brokerConfigured() || !policy.mask || !storageOK || feedbackFault) { Serial.println("REMOTE_REJECT arm, configure MQTT and set target policy first"); return; }
@@ -466,10 +472,10 @@ void serialCommand(const String& s) {
   }
   if(s=="reset awg1" || s=="reset awg2") { startPulse(s.endsWith("1")?0:1,"SERIAL"); return; }
   if(armed || pulseChannel>=0) { Serial.println("CONFIG/REBOOT requires disarm and no active pulse"); return; }
-  if(s=="policy off" || s=="policy awg1" || s=="policy awg2" || s=="policy both") {
+  const int requestedMask=supcmd::policyMask(s.c_str());
+  if(requestedMask>=0) {
     autoPending=false; maintenance=false; remoteEnabled=false;watchdogOpted=false;revokeRecovery();invalidateToken();
-    if(s=="policy awg1" || s=="policy both") { Serial.println("POLICY_REJECT awg1_service_lock"); return; }
-    policy.mask=s=="policy awg2"?2:0;
+    policy.mask=uint32_t(requestedMask);
     Serial.println(savePolicy()?"POLICY saved; reboot to auto-enable or arm and remote on locally":"POLICY save failed"); return;
   }
   if(s=="fault clear") {
@@ -501,7 +507,7 @@ void serviceSerial() {
     char c=char(Serial.read());
     if(c=='\r' || c=='\n') {
       if(lineOverflow) Serial.println("SERIAL_REJECT line too long");
-      else if(lineLen) { line[lineLen]=0; serialCommand(String(line)); }
+      else if(lineLen) { line[lineLen]=0; supcmd::normalize(line); serialCommand(String(line)); }
       memset(line,0,sizeof(line)); lineLen=0; lineOverflow=false;
       if(pulseChannel>=0) return;
     } else if((unsigned char)c<32 || (unsigned char)c>126) { lineOverflow=true; } else if(!lineOverflow) { if(lineLen<sizeof(line)-1) line[lineLen++]=c; else lineOverflow=true; }
@@ -512,18 +518,24 @@ void onMessage(char* topic,byte* payload,unsigned int len) {
   // No publish or GPIO work inside the PubSubClient callback.
   if(commandPending || malformedPending) return;
   if(len==0 || len>=sizeof(pending) || memchr(payload,0,len)) { malformedPending=true; return; }
+  for(unsigned i=0;i<len;i++) if(payload[i]<32 || payload[i]>126) { malformedPending=true; return; }
   memcpy(pending,payload,len); pending[len]=0; commandPending=true;
 }
 void handleRemote() {
   if(malformedPending) { malformedPending=false; rejectRemote("malformed"); }
   if(!commandPending) return;
   commandPending=false;
+  supcmd::normalize(pending);
   if(mqttReady && mqtt.connected() && WiFi.status()==WL_CONNECTED && clockValid()) {
-    String cmd(pending);if(cmd=="memory"){memoryReport(true);return;}
+    String cmd(pending);
+    // Disarm is fail-safe and available to the authenticated MQTT command publisher
+    // even without a reset/recovery token. It does not alter persistent policy.
+    if(cmd=="disarm"){disarmForBoot();event("REMOTE_DISARM; policy unchanged; disarmed for this boot");return;}
+    if(cmd=="memory"){memoryReport(true);return;}
     if(otaCommand(cmd,true)||recoveryCommand(cmd,true)||healthCommand(cmd,true))return;
     if(strcmp(pending,"diag")==0 || strcmp(pending,"status")==0 || strcmp(pending,"version")==0) {
       char d[768];
-      snprintf(d,sizeof(d),"device=SUP1 version=%s build=%u uptime_s=%llu reset_reason=%d heap=%u min_heap=%u rssi=%d wifi_attempts=%lu mqtt_attempts=%lu wifi_drops=%lu mqtt_drops=%lu armed=%d remote=%d maintenance=%d mask=%lu fault=%d storage_ok=%d fb1=NC fb2=NC awg1_service_lock=1 contact1=%s contact2=%s lifetime_awg1=%lu lifetime_awg2=%lu lifetime_fail1=%lu lifetime_fail2=%lu in_flight=%lu",VERSION,BUILD,(unsigned long long)(esp_timer_get_time()/1000000),int(esp_reset_reason()),ESP.getFreeHeap(),ESP.getMinFreeHeap(),WiFi.RSSI(),(unsigned long)wifiAttempts,(unsigned long)mqttAttempts,(unsigned long)wifiDrops,(unsigned long)mqttDrops,armed,remoteEnabled,maintenance,(unsigned long)policy.mask,feedbackFault,storageOK,stableClosed[0]?"ACTUATED":"RESTING",stableClosed[1]?"ACTUATED":"RESTING",(unsigned long)policy.counts[0],(unsigned long)policy.counts[1],(unsigned long)policy.failures[0],(unsigned long)policy.failures[1],(unsigned long)policy.inFlight);
+      snprintf(d,sizeof(d),"device=SUP1 version=%s build=%u uptime_s=%llu reset_reason=%d heap=%u min_heap=%u rssi=%d wifi_attempts=%lu mqtt_attempts=%lu wifi_drops=%lu mqtt_drops=%lu armed=%d remote=%d maintenance=%d mask=%lu fault=%d storage_ok=%d fb1=NC fb2=NC awg1_service_lock=%d contact1=%s contact2=%s lifetime_awg1=%lu lifetime_awg2=%lu lifetime_fail1=%lu lifetime_fail2=%lu in_flight=%lu",VERSION,BUILD,(unsigned long long)(esp_timer_get_time()/1000000),int(esp_reset_reason()),ESP.getFreeHeap(),ESP.getMinFreeHeap(),WiFi.RSSI(),(unsigned long)wifiAttempts,(unsigned long)mqttAttempts,(unsigned long)wifiDrops,(unsigned long)mqttDrops,armed,remoteEnabled,maintenance,(unsigned long)policy.mask,feedbackFault,storageOK,!supcmd::targetAllowed(policy.mask,0),stableClosed[0]?"ACTUATED":"RESTING",stableClosed[1]?"ACTUATED":"RESTING",(unsigned long)policy.counts[0],(unsigned long)policy.counts[1],(unsigned long)policy.failures[0],(unsigned long)policy.failures[1],(unsigned long)policy.inFlight);
       if(!mqtt.publish(TOPIC_DIAG,d,false)) Serial.println("DIAG publish failed");
       memoryReport(true);healthReport(true);otaStatus(true);return;
     }
@@ -533,12 +545,13 @@ void handleRemote() {
       invalidateToken(); maintenance=false; outputsOff(); event("REMOTE_REBOOT accepted"); rebootPending=true; return;
     }
   }
+  if(strncmp(pending,"reset",5)!=0 || (pending[5] && pending[5]!=' ')) { rejectRemote("unknown_command"); return; }
+  const char* token=nullptr; int ch=supcmd::resetTarget(pending,token);
+  if(ch<0 || !token || !*token) { rejectRemote("reset_syntax"); return; }
   if(!mqttReady || !mqtt.connected() || WiFi.status()!=WL_CONNECTED || !remoteEnabled || !armed || !clockValid()) { rejectRemote("not_armed_or_offline"); return; }
+  if(!supcmd::targetAllowed(policy.mask,ch)) { rejectRemote("target_not_allowed"); return; }
   if(!nonce[0] || elapsed(nonceAt,TOKEN_MS)) { rejectRemote("expired_token"); return; }
-  int ch=-1; char expected[80];
-  for(int i=0;i<2;i++) { snprintf(expected,sizeof(expected),"reset %s %s",TARGETS[i],nonce); if(strcmp(pending,expected)==0) ch=i; }
-  if(ch<0) { rejectRemote("invalid_command_or_token"); return; }
-  if(ch==0 || !(policy.mask & (1u<<ch))) { rejectRemote("target_not_allowed"); return; }
+  if(strcmp(token,nonce)!=0) { rejectRemote("invalid_token"); return; }
   if(const char* why=pulseBlocker()) { rejectRemote(why); return; }
   // Consume token before energizing. It cannot be reused even if acknowledgement is lost.
   invalidateToken();
@@ -611,7 +624,6 @@ void setup() {
   policy.reason[sizeof(policy.reason)-1]=0;
   if(policy.magic!=0x53555033 || policy.mask>3 || policy.inFlight>2) storageOK=false;
   if(policy.inFlight) { policy.fault=1; snprintf(policy.reason,sizeof(policy.reason),"interrupted reset; inspect target"); if(storageOK) savePolicy(); }
-  if(storageOK && (policy.mask & 1u)) { policy.mask &= 2u; savePolicy(); }
   feedbackFault=policy.fault!=0; sampleFeedback();
   autoPending=storageOK && !feedbackFault && policy.mask!=0;
   if(cfg.magic!=CONFIG_MAGIC) cfg=Config{};
