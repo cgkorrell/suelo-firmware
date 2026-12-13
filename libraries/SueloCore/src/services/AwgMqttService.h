@@ -54,7 +54,7 @@ private:
       if(n<=0)vTaskDelay(1);
       return n;
     }
-    using WiFiClientSecure::write;
+    size_t write(uint8_t data) override { return write(&data,1); }
     size_t write(const uint8_t* data,size_t len) override {
       const size_t sent=WiFiClientSecure::write(data,len);
       if(sent!=len)Serial.printf("MQTT_TLS_SHORT_WRITE sent=%u expected=%u\n",(unsigned)sent,(unsigned)len);
