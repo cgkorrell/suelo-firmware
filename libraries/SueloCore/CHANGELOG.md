@@ -1,3 +1,7 @@
+## 0.9.2 — AWG MQTT staged connection
+- Establish and report the verified TLS connection separately from MQTT CONNECT/CONNACK, with timings and heap at TLS success.
+- Match SUP1's five-second MQTT socket timeout. Preserve existing CA, broker, credentials, command guards and OTA behavior.
+
 ## 0.9.1 — AWG MQTT connection diagnostics
 - Reapply broker CA and handshake timeout after stopping TLS before each MQTT connection attempt, matching SUP1.
 - Report connection phase, attempt count, MQTT state and TLS error without exposing credentials. No change to command authorization or native control policy.

@@ -33,12 +33,12 @@ private:
   TaskHandle_t task=nullptr;
   std::atomic<bool> online{false},disabled{false},suspended{false};
   std::atomic<uint32_t> session{0},attempts{0};
-  enum Phase : uint8_t { PH_IDLE, PH_WAIT_SNAPSHOT, PH_WAIT_MAINTENANCE, PH_WAIT_WIFI, PH_WAIT_CLOCK, PH_WAIT_LEASE, PH_CONNECTING, PH_CONNECT_FAILED, PH_SUBSCRIBE_FAILED, PH_AVAIL_FAILED, PH_ONLINE, PH_LINK_LOST, PH_STATUS_FAILED, PH_DISABLED };
+  enum Phase : uint8_t { PH_IDLE, PH_WAIT_SNAPSHOT, PH_WAIT_MAINTENANCE, PH_WAIT_WIFI, PH_WAIT_CLOCK, PH_WAIT_LEASE, PH_CONNECTING, PH_CONNECT_FAILED, PH_SUBSCRIBE_FAILED, PH_AVAIL_FAILED, PH_ONLINE, PH_LINK_LOST, PH_STATUS_FAILED, PH_DISABLED, PH_TLS_CONNECTING, PH_TLS_FAILED };
   std::atomic<Phase> phase{PH_IDLE};
   std::atomic<int> lastMqttState{0},lastTlsError{0};
   static const char* phaseName(Phase p){
-    static const char* const names[]={"IDLE","WAIT_SNAPSHOT","WAIT_MAINTENANCE","WAIT_WIFI","WAIT_CLOCK","WAIT_LEASE","CONNECTING","CONNECT_FAILED","SUBSCRIBE_FAILED","AVAIL_FAILED","ONLINE","LINK_LOST","STATUS_FAILED","DISABLED"};
-    return unsigned(p)<=PH_DISABLED?names[p]:"UNKNOWN";
+    static const char* const names[]={"IDLE","WAIT_SNAPSHOT","WAIT_MAINTENANCE","WAIT_WIFI","WAIT_CLOCK","WAIT_LEASE","CONNECTING","CONNECT_FAILED","SUBSCRIBE_FAILED","AVAIL_FAILED","ONLINE","LINK_LOST","STATUS_FAILED","DISABLED","TLS_CONNECTING","TLS_FAILED"};
+    return unsigned(p)<=PH_TLS_FAILED?names[p]:"UNKNOWN";
   }
   void connectionFailure(Phase p){
     char detail[128]{};int code=tls.lastError(detail,sizeof detail);detail[sizeof detail-1]=0;
@@ -114,7 +114,7 @@ private:
   }
   void run(){
     tls.setCACert(AWG_BROKER_CA);tls.setHandshakeTimeout(8);
-    mqtt.setServer(HOST,8883);mqtt.setKeepAlive(30);mqtt.setSocketTimeout(3);
+    mqtt.setServer(HOST,8883);mqtt.setKeepAlive(30);mqtt.setSocketTimeout(5);
     mqtt.setCallback([this](char* topic,uint8_t* bytes,unsigned n){onMessage(topic,bytes,n);});
     if(!mqtt.setBufferSize(1024)){disabled.store(true);Serial.println("AWG MQTT buffer unavailable; control unaffected");}
     for(;;){
@@ -134,12 +134,22 @@ private:
         if(!tried||uint32_t(now-lastTry)>=20000){
           if(!HttpsTransport::tryAcquire())phase.store(PH_WAIT_LEASE);
           else{
-            tried=true;lastTry=now;attempts.fetch_add(1);phase.store(PH_CONNECTING);
-            // Match the qualified SUP1 reconnect sequence.
+            tried=true;lastTry=now;attempts.fetch_add(1);phase.store(PH_TLS_CONNECTING);
             tls.stop();tls.setCACert(AWG_BROKER_CA);tls.setHandshakeTimeout(8);
-            bool ok=mqtt.connect(clientId,cfg.user,cfg.pass,availTopic,1,true,"offline",true);
+            const uint32_t tlsStart=millis();
+            const bool tlsOK=tls.connect(HOST,8883,8000)==1;
+            const uint32_t tlsElapsed=millis()-tlsStart;
+            bool ok=false;
+            if(tlsOK){
+              phase.store(PH_CONNECTING);
+              Serial.printf("DEVICE=%s MQTT_TLS_OK attempt=%lu elapsed_ms=%lu heap=%lu\n",id,(unsigned long)attempts.load(),(unsigned long)tlsElapsed,(unsigned long)ESP.getFreeHeap());
+              const uint32_t mqttStart=millis();
+              ok=mqtt.connect(clientId,cfg.user,cfg.pass,availTopic,1,true,"offline",true);
+              Serial.printf("DEVICE=%s MQTT_CONNACK attempt=%lu ok=%d state=%d elapsed_ms=%lu\n",id,(unsigned long)attempts.load(),int(ok),mqtt.state(),(unsigned long)(millis()-mqttStart));
+            }else Serial.printf("DEVICE=%s MQTT_TLS_FAILED attempt=%lu elapsed_ms=%lu\n",id,(unsigned long)attempts.load(),(unsigned long)tlsElapsed);
             HttpsTransport::release();
-            if(!ok){connectionFailure(PH_CONNECT_FAILED);lose(false);}
+            if(!tlsOK){connectionFailure(PH_TLS_FAILED);lose(false);}
+            else if(!ok){connectionFailure(PH_CONNECT_FAILED);lose(false);}
             else if(!mqtt.subscribe(cmdTopic,1)){connectionFailure(PH_SUBSCRIBE_FAILED);lose(false);}
             else if(!mqtt.publish(availTopic,"online",true)){connectionFailure(PH_AVAIL_FAILED);lose(false);}
             else{
