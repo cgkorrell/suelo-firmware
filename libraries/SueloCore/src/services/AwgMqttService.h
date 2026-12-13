@@ -15,7 +15,7 @@
 #include "HttpsTransport.h"
 
 namespace suelo {
-// MQTT/TLS is owned by a low-priority network worker. Only the AWG loop
+// MQTT/TLS is owned by a separate worker on the Arduino loop core. Only the AWG loop
 // can dispatch an actuator command; no controller pointers cross this boundary.
 class AwgMqttService {
 public:
@@ -33,12 +33,12 @@ private:
   TaskHandle_t task=nullptr;
   std::atomic<bool> online{false},disabled{false},suspended{false};
   std::atomic<uint32_t> session{0},attempts{0};
-  enum Phase : uint8_t { PH_IDLE, PH_WAIT_SNAPSHOT, PH_WAIT_MAINTENANCE, PH_WAIT_WIFI, PH_WAIT_CLOCK, PH_WAIT_LEASE, PH_CONNECTING, PH_CONNECT_FAILED, PH_SUBSCRIBE_FAILED, PH_AVAIL_FAILED, PH_ONLINE, PH_LINK_LOST, PH_STATUS_FAILED, PH_DISABLED, PH_TLS_CONNECTING, PH_TLS_FAILED };
+  enum Phase : uint8_t { PH_IDLE, PH_WAIT_SNAPSHOT, PH_WAIT_MAINTENANCE, PH_WAIT_WIFI, PH_WAIT_CLOCK, PH_WAIT_LEASE, PH_CONNECTING, PH_CONNECT_FAILED, PH_SUBSCRIBE_FAILED, PH_AVAIL_FAILED, PH_ONLINE, PH_LINK_LOST, PH_STATUS_FAILED, PH_DISABLED };
   std::atomic<Phase> phase{PH_IDLE};
   std::atomic<int> lastMqttState{0},lastTlsError{0};
   static const char* phaseName(Phase p){
-    static const char* const names[]={"IDLE","WAIT_SNAPSHOT","WAIT_MAINTENANCE","WAIT_WIFI","WAIT_CLOCK","WAIT_LEASE","CONNECTING","CONNECT_FAILED","SUBSCRIBE_FAILED","AVAIL_FAILED","ONLINE","LINK_LOST","STATUS_FAILED","DISABLED","TLS_CONNECTING","TLS_FAILED"};
-    return unsigned(p)<=PH_TLS_FAILED?names[p]:"UNKNOWN";
+    static const char* const names[]={"IDLE","WAIT_SNAPSHOT","WAIT_MAINTENANCE","WAIT_WIFI","WAIT_CLOCK","WAIT_LEASE","CONNECTING","CONNECT_FAILED","SUBSCRIBE_FAILED","AVAIL_FAILED","ONLINE","LINK_LOST","STATUS_FAILED","DISABLED"};
+    return unsigned(p)<=PH_DISABLED?names[p]:"UNKNOWN";
   }
   void connectionFailure(Phase p){
     char detail[128]{};int code=tls.lastError(detail,sizeof detail);detail[sizeof detail-1]=0;
@@ -46,19 +46,13 @@ private:
     Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT_FAIL phase=%s attempt=%lu mqtt_state=%d tls=%d detail=%s heap=%lu\n",id,version,(unsigned long)build,phaseName(p),(unsigned long)attempts.load(),lastMqttState.load(),code,detail,(unsigned long)ESP.getFreeHeap());
   }
   // PubSubClient 2.8 busy-polls available() during CONNECT. On the
-  // core-0 worker this can starve IDLE0 and trip the task watchdog.
+  // network worker this can starve the idle task and trip the watchdog.
   class MqttTlsClient : public WiFiClientSecure {
   public:
     int available() override {
       const int n=WiFiClientSecure::available();
       if(n<=0)vTaskDelay(1);
       return n;
-    }
-    size_t write(uint8_t data) override { return write(&data,1); }
-    size_t write(const uint8_t* data,size_t len) override {
-      const size_t sent=WiFiClientSecure::write(data,len);
-      if(sent!=len)Serial.printf("MQTT_TLS_SHORT_WRITE sent=%u expected=%u\n",(unsigned)sent,(unsigned)len);
-      return sent;
     }
   };
   MqttTlsClient tls;
@@ -150,22 +144,12 @@ private:
         if(!tried||uint32_t(now-lastTry)>=20000){
           if(!HttpsTransport::tryAcquire())phase.store(PH_WAIT_LEASE);
           else{
-            tried=true;lastTry=now;attempts.fetch_add(1);phase.store(PH_TLS_CONNECTING);
+            tried=true;lastTry=now;attempts.fetch_add(1);phase.store(PH_CONNECTING);
+            // Same direct connection sequence as SUP1 and the standalone AWG2 probe.
             tls.stop();tls.setCACert(AWG_BROKER_CA);tls.setHandshakeTimeout(8);
-            const uint32_t tlsStart=millis();
-            const bool tlsOK=tls.connect(HOST,8883,8000)==1;
-            const uint32_t tlsElapsed=millis()-tlsStart;
-            bool ok=false;
-            if(tlsOK){
-              phase.store(PH_CONNECTING);
-              Serial.printf("DEVICE=%s MQTT_TLS_OK attempt=%lu elapsed_ms=%lu heap=%lu\n",id,(unsigned long)attempts.load(),(unsigned long)tlsElapsed,(unsigned long)ESP.getFreeHeap());
-              const uint32_t mqttStart=millis();
-              ok=mqtt.connect(clientId,cfg.user,cfg.pass,availTopic,1,true,"offline",true);
-              Serial.printf("DEVICE=%s MQTT_CONNACK attempt=%lu ok=%d state=%d elapsed_ms=%lu\n",id,(unsigned long)attempts.load(),int(ok),mqtt.state(),(unsigned long)(millis()-mqttStart));
-            }else Serial.printf("DEVICE=%s MQTT_TLS_FAILED attempt=%lu elapsed_ms=%lu\n",id,(unsigned long)attempts.load(),(unsigned long)tlsElapsed);
+            bool ok=mqtt.connect(clientId,cfg.user,cfg.pass,availTopic,1,true,"offline",true);
             HttpsTransport::release();
-            if(!tlsOK){connectionFailure(PH_TLS_FAILED);lose(false);}
-            else if(!ok){connectionFailure(PH_CONNECT_FAILED);lose(false);}
+            if(!ok){connectionFailure(PH_CONNECT_FAILED);lose(false);}
             else if(!mqtt.subscribe(cmdTopic,1)){connectionFailure(PH_SUBSCRIBE_FAILED);lose(false);}
             else if(!mqtt.publish(availTopic,"online",true)){connectionFailure(PH_AVAIL_FAILED);lose(false);}
             else{
@@ -212,7 +196,7 @@ public:
     snprintf(diagTopic,sizeof diagTopic,"suelo/rancho/%s/diag",lower);
     snprintf(availTopic,sizeof availTopic,"suelo/rancho/%s/availability",lower);
     snapshots=xQueueCreate(1,sizeof(Snapshot));requests=xQueueCreate(1,sizeof(Request));results=xQueueCreate(1,sizeof(Result));
-    if(snapshots&&requests&&results&&xTaskCreatePinnedToCore(entry,"awg-mqtt",8192,this,tskIDLE_PRIORITY,&task,0)==pdPASS)return true;
+    if(snapshots&&requests&&results&&xTaskCreatePinnedToCore(entry,"awg-mqtt",8192,this,1,&task,1)==pdPASS)return true;
     if(snapshots)vQueueDelete(snapshots);if(requests)vQueueDelete(requests);if(results)vQueueDelete(results);
     snapshots=requests=results=nullptr;task=nullptr;memset(&cfg,0,sizeof cfg);return false;
   }

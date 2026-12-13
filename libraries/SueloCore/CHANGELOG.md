@@ -1,3 +1,7 @@
+## 0.9.4 — AWG MQTT integration candidate
+- Restore the direct SUP1/standalone-probe MQTT connection sequence; remove explicit TLS preconnect and short-write tracing.
+- Run the existing MQTT worker on core 1 at priority 1 (Arduino loop scheduling context), retaining the receive-poll yield, HTTPS handshake lease and control-loop command dispatch. No changes to credentials, CA, command policy or OTA.
+
 ## 0.9.3 — AWG MQTT watchdog fix
 - Yield one FreeRTOS tick when the TLS receive buffer is empty, preventing PubSubClient 2.8 CONNECT busy polling from starving the core-0 idle task. Keep the task watchdog enabled.
 - Log short TLS writes without logging credentials or packet contents. No changes to broker, trust anchors, native control, or OTA.
