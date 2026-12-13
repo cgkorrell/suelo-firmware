@@ -58,6 +58,47 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):rp.verify(folder,{**run,**delta},'HMI1','test/repo')
         (folder/'ota-publish/HMI1_0.1.0.bin').write_bytes(b'\xe9bad')
         with self.assertRaisesRegex(ValueError,'digest mismatch'):rp.verify(folder,run,'HMI1','test/repo')
+    def test_immutable_promotion(self):
+        folder,run=self.bundle()
+        run.update(head_branch='feature/test',event='push')
+        pfile=folder/'build-provenance.json'
+        p=json.loads(pfile.read_text());p['ref']='refs/heads/feature/test'
+        pfile.write_text(json.dumps(p))
+        import shutil
+        approved=Path('approved');shutil.copytree(folder,approved)
+        # Commit only documentation, not generated artifacts.
+        docs=Path('docs');docs.mkdir();(docs/'qualification.md').write_text('PASS')
+        subprocess.run(['git','add','docs'],check=True)
+        subprocess.run(['git','-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','docs'],check=True)
+        main_sha=rp.git('rev-parse','HEAD')
+        q={**p,'ref':'refs/heads/main','source_commit':main_sha,'run_id':'8'}
+        (approved/'build-provenance.json').write_text(json.dumps(q))
+        main_run={**run,'head_branch':'main','head_sha':main_sha,'id':8}
+        args=(folder,run,approved,main_run,'HMI1','test/repo',p['image_sha256'])
+        self.assertEqual(rp.verify_promotion(*args)[0],p)
+        dist=Path('dist');dist.mkdir()
+        rp.publish_verified(folder,run,dist,'HMI1','test/repo',approval=(approved,main_run,p['image_sha256']))
+        self.assertEqual((dist/'HMI1/HMI1_0.1.0.bin').read_bytes(),(folder/'HMI1.ino.bin').read_bytes())
+        with self.assertRaisesRegex(ValueError,'qualified SHA'):
+            rp.verify_promotion(*args[:-1],'0'*64)
+        with self.assertRaises(ValueError):
+            rp.verify_promotion(folder,{**run,'event':'pull_request'},*args[2:])
+        with self.assertRaises(ValueError):
+            rp.verify(folder,run,'HMI1','test/repo')
+        q['toolchain_sha256']='0'*64
+        (approved/'build-provenance.json').write_text(json.dumps(q))
+        with self.assertRaises(ValueError): rp.verify_promotion(*args)
+        q['toolchain_sha256']=p['toolchain_sha256']
+        (approved/'build-provenance.json').write_text(json.dumps(q))
+        h=Path(rp.IDENTITIES['HMI1']);h.write_text(h.read_text()+'// changed source')
+        subprocess.run(['git','add',str(h)],check=True)
+        subprocess.run(['git','-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','source'],check=True)
+        changed=rp.git('rev-parse','HEAD')
+        q['source_commit']=changed
+        (approved/'build-provenance.json').write_text(json.dumps(q))
+        with self.assertRaisesRegex(ValueError,'non-documentation'):
+            rp.verify_promotion(folder,run,approved,{**main_run,'head_sha':changed},'HMI1','test/repo',p['image_sha256'])
+
     def test_pmon_unversioned(self):
         self.assertEqual(rp.identity('PMON'),(None,None))
     def test_invalid_version(self):

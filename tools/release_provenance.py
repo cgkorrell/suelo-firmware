@@ -88,14 +88,14 @@ def create(app, folder):
     print(f'{app}: provenance {sha} / {data["image_sha256"]}')
     return data
 
-def verify(folder, run, app, repository):
-    """Bind downloaded artifact to the selected successful main run and manifest."""
+def verify(folder, run, app, repository, *, allow_candidate=False):
+    """Bind downloaded artifact to the selected successful compilation and manifest."""
     p = json.loads((folder/'build-provenance.json').read_text())
-    if (run['conclusion'] != 'success' or run['head_branch'] != 'main'
+    if (run['conclusion'] != 'success' or (not allow_candidate and run['head_branch'] != 'main')
             or run['head_repository']['full_name'] != repository
             or run['path'] != '.github/workflows/compile.yml'):
         raise ValueError('not an approved main compilation run')
-    expected = dict(schema=1, device=app, repository=repository, ref='refs/heads/main',
+    expected = dict(schema=1, device=app, repository=repository, ref='refs/heads/'+run['head_branch'],
                     source_commit=run['head_sha'], run_id=str(run['id']), fqbn=FQBN,
                     image_file=f'{app}.ino.bin')
     for k,v in expected.items():
@@ -123,9 +123,44 @@ def verify(folder, run, app, repository):
         raise ValueError('image size mismatch')
     return p,m
 
-def publish_verified(folder, run, distribution, app, repository):
+def verify_promotion(folder, run, approved_folder, approved_run, app, repository, approved_sha):
+    """Promote exact qualified bytes; main CI is an integration gate, not a rebuild source."""
+    for r in (run, approved_run):
+        if r.get('event') not in ('push', 'workflow_dispatch'):
+            raise ValueError('only branch compilation runs may be promoted')
+    p,m = verify(folder,run,app,repository,allow_candidate=True)
+    q,_ = verify(approved_folder,approved_run,app,repository)
+    if not re.fullmatch(r'[0-9a-fA-F]{64}', approved_sha) or p['image_sha256'] != approved_sha.lower():
+        raise ValueError('qualified SHA-256 mismatch')
+    for k in ('device','version','build','core_version','core_tree','fqbn','toolchain_sha256'):
+        if p[k] != q[k]:
+            raise ValueError(f'approved build input mismatch: {k}')
+    # Full history is fetched by the publication workflow. Require actual ancestry,
+    # not merely a matching tree or a successful PR merge-test run.
+    for ancestor,descendant in ((p['source_commit'],q['source_commit']),(q['source_commit'],'HEAD')):
+        if subprocess.run(['git','merge-base','--is-ancestor',ancestor,descendant]).returncode:
+            raise ValueError('source ancestry check failed')
+    # Deliberately conservative: only ordinary Markdown files in docs/ may differ.
+    # --no-renames ensures both sides of a rename are checked.
+    delta = subprocess.check_output(['git','diff','--raw','--no-renames','-z',
+                                    p['source_commit'],q['source_commit']])
+    fields = delta.split(b'\x00')
+    if fields[-1] != b'' or (len(fields)-1) % 2:
+        raise ValueError('unexpected Git diff format')
+    for meta,path in zip(fields[0:-1:2],fields[1:-1:2]):
+        modes = meta.split()[:2]
+        if (not re.fullmatch(rb'docs/[A-Za-z0-9_./-]+\.md',path)
+                or any(mode not in (b':100644',b':000000',b'100644',b'000000') for mode in modes)):
+            raise ValueError('non-documentation source difference: '+repr(path))
+    return p,m
+
+def publish_verified(folder, run, distribution, app, repository, *, approval=None):
     from publish_ota import publish
-    p,m = verify(folder,run,app,repository)
+    if approval is None:
+        p,m = verify(folder,run,app,repository)
+    else:
+        approved_folder,approved_run,approved_sha = approval
+        p,m = verify_promotion(folder,run,approved_folder,approved_run,app,repository,approved_sha)
     dest = distribution/app
     sidecar = dest/(m['file']+'.provenance.json')
     blob = (folder/'build-provenance.json').read_bytes()
@@ -143,7 +178,13 @@ if __name__ == '__main__':
     c=sub.add_parser('check-core');c.add_argument('--base')
     c=sub.add_parser('create');c.add_argument('device',choices=DEVICES);c.add_argument('folder',type=Path)
     c=sub.add_parser('publish');c.add_argument('device',choices=tuple(IDENTITIES));c.add_argument('folder',type=Path);c.add_argument('run',type=Path);c.add_argument('distribution',type=Path);c.add_argument('repository')
+    c.add_argument('--approved-folder',type=Path);c.add_argument('--approved-run',type=Path);c.add_argument('--qualified-sha256')
     a=ap.parse_args()
     if a.command=='check-core': check_core(a.base)
     elif a.command=='create':create(a.device,a.folder)
-    else:publish_verified(a.folder,json.loads(a.run.read_text()),a.distribution,a.device,a.repository)
+    else:
+        options=(a.approved_folder,a.approved_run,a.qualified_sha256)
+        if any(options) and not all(options):
+            ap.error('promotion requires approved folder, approved run and qualified SHA-256')
+        approval=(a.approved_folder,json.loads(a.approved_run.read_text()),a.qualified_sha256) if all(options) else None
+        publish_verified(a.folder,json.loads(a.run.read_text()),a.distribution,a.device,a.repository,approval=approval)
