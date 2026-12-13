@@ -1,3 +1,7 @@
+## 0.9.1 — AWG MQTT connection diagnostics
+- Reapply broker CA and handshake timeout after stopping TLS before each MQTT connection attempt, matching SUP1.
+- Report connection phase, attempt count, MQTT state and TLS error without exposing credentials. No change to command authorization or native control policy.
+
 ## 0.9.0 — direct AWG MQTT control candidate
 - Optional per-device TLS MQTT worker; local-only credential provisioning, clean sessions, expiring one-use command tokens and a narrow command allowlist.
 - Dispatch only on the existing AWG control loop; preserve native actuator, recovery, AUTO and OTA guards. Remote status distinguishes stale/unknown equipment and dispatch from confirmed state.

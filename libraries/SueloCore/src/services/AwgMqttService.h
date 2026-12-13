@@ -32,7 +32,19 @@ private:
   QueueHandle_t snapshots=nullptr,requests=nullptr,results=nullptr;
   TaskHandle_t task=nullptr;
   std::atomic<bool> online{false},disabled{false},suspended{false};
-  std::atomic<uint32_t> session{0};
+  std::atomic<uint32_t> session{0},attempts{0};
+  enum Phase : uint8_t { IDLE, WAIT_SNAPSHOT, WAIT_MAINTENANCE, WAIT_WIFI, WAIT_CLOCK, WAIT_LEASE, CONNECTING, CONNECT_FAILED, SUBSCRIBE_FAILED, AVAIL_FAILED, ONLINE, LINK_LOST, STATUS_FAILED, DISABLED };
+  std::atomic<Phase> phase{IDLE};
+  std::atomic<int> lastMqttState{0},lastTlsError{0};
+  static const char* phaseName(Phase p){
+    static const char* const names[]={"IDLE","WAIT_SNAPSHOT","WAIT_MAINTENANCE","WAIT_WIFI","WAIT_CLOCK","WAIT_LEASE","CONNECTING","CONNECT_FAILED","SUBSCRIBE_FAILED","AVAIL_FAILED","ONLINE","LINK_LOST","STATUS_FAILED","DISABLED"};
+    return unsigned(p)<=DISABLED?names[p]:"UNKNOWN";
+  }
+  void connectionFailure(Phase p){
+    char detail[128]{};int code=tls.lastError(detail,sizeof detail);detail[sizeof detail-1]=0;
+    lastMqttState.store(mqtt.state());lastTlsError.store(code);phase.store(p);
+    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT_FAIL phase=%s attempt=%lu mqtt_state=%d tls=%d detail=%s heap=%lu\n",id,version,(unsigned long)build,phaseName(p),(unsigned long)attempts.load(),lastMqttState.load(),code,detail,(unsigned long)ESP.getFreeHeap());
+  }
   WiFiClientSecure tls;
   PubSubClient mqtt{tls};
   awgmqtt::Gate gate;
@@ -109,26 +121,42 @@ private:
       xQueuePeek(snapshots,&latest,0);
       uint32_t now=millis();
       bool allowed=!disabled.load()&&!suspended.load()&&fresh(now)&&!latest.blocked&&net->connected()&&net->clockSynced();
-      if(!allowed){if(online.load()||mqtt.connected())lose(true);}
+      if(!allowed){
+        if(disabled.load())phase.store(DISABLED);
+        else if(suspended.load()||latest.blocked)phase.store(WAIT_MAINTENANCE);
+        else if(!fresh(now))phase.store(WAIT_SNAPSHOT);
+        else if(!net->connected())phase.store(WAIT_WIFI);
+        else phase.store(WAIT_CLOCK);
+        if(online.load()||mqtt.connected())lose(true);
+      }
       else if(!mqtt.connected()){
         if(online.load())lose(false);
-        if((!tried||uint32_t(now-lastTry)>=20000)&&HttpsTransport::tryAcquire()){
-          tried=true;lastTry=now;tls.stop();
-          bool ok=mqtt.connect(clientId,cfg.user,cfg.pass,availTopic,1,true,"offline",true);
-          HttpsTransport::release();
-          if(ok&&mqtt.subscribe(cmdTopic,1)&&mqtt.publish(availTopic,"online",true)){
-            session.fetch_add(1);gate.clear();online.store(true);dirty=true;
-          }else lose(false);
+        if(!tried||uint32_t(now-lastTry)>=20000){
+          if(!HttpsTransport::tryAcquire())phase.store(WAIT_LEASE);
+          else{
+            tried=true;lastTry=now;attempts.fetch_add(1);phase.store(CONNECTING);
+            // Match the qualified SUP1 reconnect sequence.
+            tls.stop();tls.setCACert(AWG_BROKER_CA);tls.setHandshakeTimeout(8);
+            bool ok=mqtt.connect(clientId,cfg.user,cfg.pass,availTopic,1,true,"offline",true);
+            HttpsTransport::release();
+            if(!ok){connectionFailure(CONNECT_FAILED);lose(false);}
+            else if(!mqtt.subscribe(cmdTopic,1)){connectionFailure(SUBSCRIBE_FAILED);lose(false);}
+            else if(!mqtt.publish(availTopic,"online",true)){connectionFailure(AVAIL_FAILED);lose(false);}
+            else{
+              session.fetch_add(1);gate.clear();lastMqttState.store(0);lastTlsError.store(0);phase.store(ONLINE);online.store(true);dirty=true;
+              Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT_CONNECTED attempt=%lu\n",id,version,(unsigned long)build,(unsigned long)attempts.load());
+            }
+          }
         }
       }else{
-        if(!mqtt.loop())lose(false);
+        if(!mqtt.loop()){connectionFailure(LINK_LOST);lose(false);}
         else{
           Result r{};
           if(xQueueReceive(results,&r,0)==pdPASS&&r.session==session.load()){
             event(r.dispatched?"DISPATCHED_VERIFY_STATUS":"REJECTED_EXPIRED_OR_BLOCKED",r.cmd);dirty=true;
           }
           now=millis();
-          if(dirty||uint32_t(now-lastStatus)>=5000){if(!sendStatus(now))lose(false);}
+          if(dirty||uint32_t(now-lastStatus)>=5000){if(!sendStatus(now)){connectionFailure(STATUS_FAILED);lose(false);}}
         }
       }
       vTaskDelay(pdMS_TO_TICKS(25));
@@ -173,7 +201,7 @@ public:
   }
   void finish(const Request& r,bool dispatched){if(results){Result result{r.cmd,dispatched,r.session};xQueueOverwrite(results,&result);}}
   void status(){
-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT configured=%d enabled=%d online=%d stack_free=%lu\n",id,version,(unsigned long)build,int(active()),int(active()&&!disabled.load()),int(online.load()),(unsigned long)(task?uxTaskGetStackHighWaterMark(task):0));
+    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT configured=%d enabled=%d online=%d stack_free=%lu phase=%s attempts=%lu mqtt_state=%d tls=%d\n",id,version,(unsigned long)build,int(active()),int(active()&&!disabled.load()),int(online.load()),(unsigned long)(task?uxTaskGetStackHighWaterMark(task):0),phaseName(phase.load()),(unsigned long)attempts.load(),lastMqttState.load(),lastTlsError.load());
   }
 };
 }
