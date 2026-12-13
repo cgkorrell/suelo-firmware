@@ -5,7 +5,8 @@
 #include <PubSubClient.h>
 #include <Preferences.h>
 #include <time.h>
-#include <services/AwgBrokerCA.h>
+#include <cstring>
+#include "ProbeBrokerCA.h"
 
 struct WifiRecord { uint32_t magic; char ssid[33]; char password[65]; };
 struct MqttRecord { char user[96]; char pass[128]; };
