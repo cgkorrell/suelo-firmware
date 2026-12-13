@@ -1,3 +1,8 @@
+## 0.9.6 — AWG command-driven OTA
+- Remove AWG periodic polling, persistent auto-install opt-in and scheduling. SUP1/HMI1 polling remains unchanged.
+- One explicit `ota update` request fetches a fresh manifest and, if newer, enters existing maintenance only after confirmed compressor-off manual state at request and install time. No automatic retry or delayed install; pending request expires in 60 seconds. `ota check` is read-only with respect to equipment; `ota cancel` cancels a pending local request, not an active flash.
+- Report OTA result in existing status. Keep 0.9.5 shared TLS memory and GitHub CA corrections.
+
 ## 0.9.5 — AWG on-demand OTA and shared TLS memory
 - AWG polling off by default, explicit auto opt-in preserved, optional polling every 15 minutes. Token-gated MQTT OTA check/update reuse the local dispatcher and native installation guards.
 - HTTPS requests briefly pause AWG MQTT and release TLS memory before starting; MQTT reconnects after the existing shared lease is released. SD does not require MQTT disconnection.

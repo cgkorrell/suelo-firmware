@@ -5,7 +5,6 @@
 #include "../services/AwgLanService.h"
 #include "../services/AwgMqttService.h"
 #include <new>
-#include "../services/OtaAutoPolicy.h"
 #include <esp_ota_ops.h>
 #include <esp_random.h>
 #include <esp_system.h>
@@ -50,16 +49,16 @@ public:
     if(!network.begin(id))Serial.println("Connectivity initialization failed");
     if(!HttpsTransport::begin())Serial.println("Shared HTTPS lease initialization failed");
     if(!sheets.begin(id,network,sd,p.sdCs>=0,firmwareVersion,firmwareBuild))Serial.println("Sheets initialization failed");
-    ota.enable(false); // AWG checks on demand unless automatic installation was explicitly enabled.
-    if(!ota.begin(id,network,firmwareVersion,firmwareBuild))Serial.println("OTA polling initialization failed");
-    installerReady=installer.begin(); restoreOta(id);if(autoInstall)ota.enable(true);
+    ota.enable(false); // AWG is command-driven only.
+    if(!ota.begin(id,network,firmwareVersion,firmwareBuild))Serial.println("OTA check worker initialization failed");
+    installerReady=installer.begin(); restoreOta(id);
     restoreServicePreferences(defaultSdOn);restoreAWGConfig();restoreTemperatureOffsets();
     if(p.sdCs>=0){if(!sd.begin(p.sdCs,p.sdClk,p.sdMosi,p.sdMiso))Serial.println("SD worker unavailable");else if(sdBootEnabled)sd.request(SdService::MOUNT);}
     if(enableLan){lan=new(std::nothrow) AwgLanService;if(lan&&!lan->begin(id,firmwareVersion,firmwareBuild)){delete lan;lan=nullptr;}if(!lan)Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN unavailable; control unaffected\n",id,firmwareVersion,(unsigned long)firmwareBuild);}
     if(enableLan){mqtt=new(std::nothrow) AwgMqttService;if(mqtt&&!mqtt->begin(id,firmwareVersion,firmwareBuild,network)){delete mqtt;mqtt=nullptr;}if(!mqtt)Serial.println("AWG MQTT unavailable; control unaffected");}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     Serial.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.5 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.6 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -74,7 +73,7 @@ public:
     if(zaf.pairPending())return;
     serviceMqttCommand();
     if(zaf.pairPending())return;
-    serviceOta();serviceBootHealth();serviceEvent();serviceAuto();
+    serviceOta();serviceBootHealth();serviceEvent();serviceOtaRequest();
     zaf.update(); if(zaf.pairPending())return;
     if(!wireReady&&millis()-wireRetry>=2000){
       wireRetry=millis();wireReady=Wire.begin(wirePins.sda,wirePins.scl,100000);
@@ -102,12 +101,14 @@ private:
   SensorRegistry registry;SHT31Driver inlet,outlet;DS18B20Driver tmp,earth;
   HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;GoogleSheetsService sheets;OtaPollService ota; OtaInstaller installer;
   SdService sd; bool sdBootEnabled=false;
-  bool installerReady=false,maintenance=false,requested=false,wasOn=false,wasSheets=false,wasPolling=false,failedMaintenance=false;
+  bool installerReady=false,maintenance=false,requested=false,wasOn=false,wasSheets=false,failedMaintenance=false;
   uint32_t maintenanceStart=0; OtaManifest updateCandidate{}; char otaNs[16]{};
   struct OtaJournal {uint32_t magic,build;uint8_t fanActive,duty,sheetsOn,phase;};
   OtaJournal journal{};
-  CloudOtaEvent event{};bool autoInstall=false,bootPending=false,eventQueued=false,eventStorageFault=false;
-  uint32_t bootStart=0,lastAuto=0;
+  CloudOtaEvent event{};bool bootPending=false,eventQueued=false,eventStorageFault=false;
+  uint32_t bootStart=0,otaRequestAt=0;
+  bool otaRequestPending=false,otaInstallRequested=false;
+  const char* otaResult="IDLE";
   bool savePreference(const char* key,bool value){Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBool(key,value)==1;p.end();return ok;}
   void restoreServicePreferences(bool defaultSdOn){
     sdBootEnabled=wirePins.sdCs>=0&&defaultSdOn;Preferences p;
@@ -273,7 +274,6 @@ private:
     telemetry=enabled;Preferences p;bool ok=false;if(p.begin(otaNs,false)){ok=p.putBool("serialprint",enabled)==1;p.end();}
     Serial.printf("Telemetry %s (%s)\n",enabled?"ON":"OFF",ok?"persistent":"RAM only: NVS save failed");
   }
-  bool setAuto(bool enabled){Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBool("auto",enabled)==1;p.end();if(ok){autoInstall=enabled;ota.enable(enabled);}return ok;}
   bool clearEvent(){CloudOtaEvent old=event;event={};if(!persistEvent()){event=old;return false;}sheets.discardEvent(old.token);eventQueued=false;eventStorageFault=false;return true;}
   bool beginEvent(uint32_t source,uint32_t target){event={};event.magic=0x4f544502;event.token=esp_random();if(!event.token)event.token=1;event.sourceBuild=source;event.targetBuild=target;if(network.clockSynced())ConnectivityService::utc(event.started,sizeof event.started);eventQueued=false;return persistEvent();}
   void finishEvent(uint8_t outcome,int error){if(!event.token)return;event.outcome=outcome;event.error=error;if(network.clockSynced())ConnectivityService::utc(event.finished,sizeof event.finished);if(!persistEvent()){eventStorageFault=true;Serial.println("OTA event persistence failed");}}
@@ -281,10 +281,26 @@ private:
   void serviceBootHealth(){if(!bootPending)return;auto z=zaf.getStatus();bool healthy=z.valid&&z.powerKnown&&!z.relayReported&&(!z.powerOn||z.inhibited)&&inlet.temperature.fresh(6000)&&inlet.humidity.fresh(6000)&&outlet.temperature.fresh(6000)&&outlet.humidity.fresh(6000);for(int i=0;i<3;++i)healthy=healthy&&tmp.readings[i].fresh(6000);healthy=healthy&&hx.health.valid&&millis()-hx.health.lastGood<=3000;
     if(healthy){bootPending=false;finishEvent(1,0);if(eventStorageFault||!saveOta(2)){failedMaintenance=true;saveOta(3);finishEvent(3,-232);Serial.println("OTA_BOOT_FAIL journal");return;}Serial.println("OTA_EVENT OTA_BOOT_PASS");}
     else if(millis()-bootStart>=OTAConfig::BOOT_HEALTH_MS){bootPending=false;failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(3,-231);Serial.println("OTA_EVENT OTA_BOOT_FAIL diagnostics; compressor not released");}}
-  void serviceAuto(){if(control.owned()||fanTestActive||autoEnablePending)return;if(millis()-lastAuto<OTAConfig::AUTO_CHECK_MS)return;lastAuto=millis();
-    OtaManifest m;bool newer=ota.newer(m);auto z=zaf.getStatus();
-    OtaAutoInputs in{autoInstall,ota.enabled(),installerReady&&installer.state()==OtaInstaller::IDLE,network.connected(),network.clockSynced(),maintenance,bootPending,failedMaintenance,eventStorageFault,bool(event.token&&sheets.configured()),newer,z.valid,z.powerKnown,zaf.isBusy(),hx.busy(),z.powerOn,z.inhibited,zaf.isArmed()};
-    if(!sd.busy()&&canAutoInstall(in))startOta();}
+  // Explicit update request: check once, then recheck safe standby before installing.
+  bool otaUpdateAllowed(){return !control.owned()&&!fanTestActive&&!autoEnablePending&&installerReady&&installer.state()==OtaInstaller::IDLE&&!maintenance&&!bootPending&&!failedMaintenance&&!eventStorageFault&&!(event.token&&sheets.configured())&&!hx.busy()&&safeOta();}
+  void requestOta(bool install){
+    if(otaRequestPending||ota.oncePending()){Serial.println("OTA request already pending");return;}
+    if(maintenance||bootPending||!network.connected()||!network.clockSynced()||(install&&!otaUpdateAllowed())){otaResult="REJECTED";Serial.println("OTA rejected: need network/clock and, for update, confirmed compressor-off manual state");return;}
+    if(!ota.requestOnce()){otaResult="UNAVAILABLE";return;}
+    otaRequestPending=true;otaInstallRequested=install;otaRequestAt=millis();otaResult=install?"UPDATE_REQUESTED":"CHECK_REQUESTED";
+    Serial.printf("OTA %s\n",otaResult);
+  }
+  void serviceOtaRequest(){
+    if(!otaRequestPending)return;
+    if(millis()-otaRequestAt>=60000){ota.cancelOnce();otaRequestPending=false;otaResult="TIMEOUT";Serial.println("OTA request timed out; no install");return;}
+    if(ota.oncePending())return;
+    otaRequestPending=false;
+    OtaManifest m;
+    if(!ota.newer(m)){otaResult=ota.stateCode()==5?"CHECK_FAILED":"NO_NEWER_BUILD";return;}
+    if(!otaInstallRequested){otaResult="UPDATE_AVAILABLE";return;}
+    if(!otaUpdateAllowed()){otaResult="REJECTED";Serial.println("OTA update rejected: safe state changed");return;}
+    startOta();otaResult=maintenance?"INSTALLING":"REJECTED";
+  }
 
   uint8_t systemCode()const{return maintenance?1:failedMaintenance?2:bootPending?3:uint8_t(control.state);}
   const char* systemName()const{return maintenance?"OTA_MAINTENANCE":failedMaintenance?"OTA_FAILED":bootPending?"OTA_BOOT_VALIDATION":AutoAWGPolicy::name(control.state);}
@@ -292,7 +308,7 @@ private:
   SerialCommandBuffer serialInput;
   uint32_t serialIntervalMs=10000, serialInvalidLines=0;
   bool saveOta(uint8_t phase){journal.phase=phase;Preferences p;if(!p.begin(otaNs,false))return false;bool ok=p.putBytes("journal",&journal,sizeof journal)==sizeof journal;p.end();return ok;}
-  void restoreOta(const char* id){snprintf(otaNs,sizeof otaNs,"ota_%s",id);Preferences p;if(p.begin(otaNs,true)){if(p.getBytesLength("journal")==sizeof journal)p.getBytes("journal",&journal,sizeof journal);autoInstall=p.getBool("auto",false);telemetry=p.getBool("serialprint",false);if(p.getBytesLength("event")==sizeof event)p.getBytes("event",&event,sizeof event);p.end();}
+  void restoreOta(const char* id){snprintf(otaNs,sizeof otaNs,"ota_%s",id);Preferences p;if(p.begin(otaNs,true)){if(p.getBytesLength("journal")==sizeof journal)p.getBytes("journal",&journal,sizeof journal);telemetry=p.getBool("serialprint",false);if(p.getBytesLength("event")==sizeof event)p.getBytes("event",&event,sizeof event);p.end();}
     if(event.magic!=0x4f544502||!memchr(event.started,0,sizeof event.started)||!memchr(event.finished,0,sizeof event.finished))event={};
     if(journal.magic!=0x4f544101){if(event.token&&!event.outcome){failedMaintenance=true;journal={0x4f544101,event.targetBuild,0,0,0,3};if(!saveOta(3))eventStorageFault=true;finishEvent(2,-230);}return;}
     if(journal.phase==3){if(event.token&&!event.outcome)finishEvent(2,-230);if(journal.sheetsOn&&sheets.enable())lastCloud=millis()-60000;failedMaintenance=true;Serial.println("OTA_EVENT OTA_FAILED_LATCH_RESTORED");return;}
@@ -307,12 +323,12 @@ private:
     else{if(!saveOta(3))eventStorageFault=true;finishEvent(2,-230);}
   }
   bool safeOta(){auto st=zaf.getStatus();return st.valid&&st.powerKnown&&!st.relayReported&&!zaf.isBusy()&&(!st.powerOn||st.inhibited);}
-  void failOta(const char* why){installer.permit(false);maintenance=false;sheets.resume();failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(2,installer.lastError()?installer.lastError():-230);ota.enable(wasPolling);if(wasSheets)sheets.enable();Serial.printf("OTA_EVENT OTA_FAILED %s; compressor not released\n",why);}
+  void failOta(const char* why){installer.permit(false);maintenance=false;sheets.resume();failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(2,installer.lastError()?installer.lastError():-230);otaResult="INSTALL_FAILED";if(wasSheets)sheets.enable();Serial.printf("OTA_EVENT OTA_FAILED %s; compressor not released\n",why);}
   void startOta(){
     if(control.owned()||fanTestActive||autoEnablePending){Serial.println("OTA rejected: auto off and confirmed inhibit first");return;}
     auto st=zaf.getStatus();if(sd.busy()){Serial.println("OTA rejected: SD job active");return;}if(!installerReady||maintenance||bootPending||failedMaintenance||eventStorageFault||(event.token&&sheets.configured())||hx.busy()||installer.state()!=OtaInstaller::IDLE||!st.valid||!st.powerKnown||zaf.isBusy()||!ota.newer(updateCandidate)){Serial.println("OTA rejected: need fresh newer manifest, idle ZAF/HX, known power, no fault/boot latch or pending event");return;}
     if(!sheets.quiesce()){Serial.println("OTA deferred: telemetry commit or cloud transaction active; retry after queue drains");return;}
-    installer.permit(false);wasOn=st.powerOn;wasSheets=sheets.enabled();wasPolling=ota.enabled();maintenance=true;requested=false;inhibitRequested=false;maintenanceStart=millis();ota.enable(false);sheets.disable();
+    installer.permit(false);wasOn=st.powerOn;wasSheets=sheets.enabled();maintenance=true;requested=false;inhibitRequested=false;maintenanceStart=millis();sheets.disable();
     journal={0x4f544101,updateCandidate.build,uint8_t(fan.active()),uint8_t(fan.duty()),uint8_t(wasSheets),0};
     if(!beginEvent(firmwareBuild,updateCandidate.build)){eventStorageFault=true;failOta("event journal unavailable");return;}
     Serial.println("OTA_EVENT OTA_MAINTENANCE_BEGIN; fan settings unchanged");
@@ -343,10 +359,10 @@ private:
     }
   }
   bool inhibitRequested=false;
-  void otaStatus(){auto r=esp_ota_get_running_partition();auto n=esp_ota_get_next_update_partition(nullptr);Serial.printf("OTA slots running=%s next=%s\n",r?r->label:"?",n?n->label:"?");ota.printStatus();installer.status();Serial.printf("SYSTEM_STATE=%s journal_phase=%u target_build=%lu auto_install=%d event_pending=%d event_storage_fault=%d\n",systemName(),journal.phase,(unsigned long)journal.build,autoInstall,event.token!=0,eventStorageFault);}
+  void otaStatus(){auto r=esp_ota_get_running_partition();auto n=esp_ota_get_next_update_partition(nullptr);Serial.printf("OTA slots running=%s next=%s\n",r?r->label:"?",n?n->label:"?");ota.printStatus();installer.status();Serial.printf("SYSTEM_STATE=%s journal_phase=%u target_build=%lu ota_result=%s event_pending=%d event_storage_fault=%d\n",systemName(),journal.phase,(unsigned long)journal.build,otaResult,event.token!=0,eventStorageFault);}
   bool standbyIdle(){auto s=zaf.getStatus();return s.valid&&s.powerKnown&&!s.powerOn&&!s.relayReported&&!zaf.isBusy();}
   // Explicit local bench provisioning only; never infer physical isolation from stale status.
-  bool benchProvisionAllowed(){auto st=zaf.getStatus();return !strcmp(diagDevice,"AWG2")&&!nativeStatusSeen&&!st.valid&&recovery.state==RecoveryInhibit::WAIT_STATUS&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!fanTestActive&&!hx.busy()&&!zaf.isArmed()&&!zaf.isBusy()&&!zaf.txMuted()&&!fan.active()&&!fanArmed&&!autoInstall;}
+  bool benchProvisionAllowed(){auto st=zaf.getStatus();return !strcmp(diagDevice,"AWG2")&&!nativeStatusSeen&&!st.valid&&recovery.state==RecoveryInhibit::WAIT_STATUS&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!fanTestActive&&!hx.busy()&&!zaf.isArmed()&&!zaf.isBusy()&&!zaf.txMuted()&&!fan.active()&&!fanArmed;}
   void serviceMqttCommand(){
     if(!mqtt)return;
     mqtt->suspend(maintenance||bootPending);
@@ -360,10 +376,10 @@ private:
     if(!mqtt||!mqtt->active()||millis()-lastMqtt<500)return;
     lastMqtt=millis();AwgMqttService::Snapshot s{};s.at=lastMqtt;s.valid=true;s.blocked=maintenance||bootPending;
     auto z=zaf.getStatus();auto i=controlInput();bool known=z.valid&&z.powerKnown;
-    snprintf(s.text,sizeof s.text,"DEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.5 uptime_ms=%lu system=%s auto=%s fault=%s recovery=%s equipment_known=%d power=%d relay=%d inhibited=%d lockout=%d armed=%d busy=%d tx_muted=%d fan=%d mode=%d status_age_ms=%lu auto_pending=%d sensor_bad_mask=%u inlet_c=%.2f rh=%.2f evap_c=%.2f hot_c=%.2f heap=%lu min_heap=%lu largest_internal=%lu max_loop_us=%lu ota_state=%u ota_candidate=%lu ota_http=%d",
+    snprintf(s.text,sizeof s.text,"DEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.6 uptime_ms=%lu system=%s auto=%s fault=%s recovery=%s equipment_known=%d power=%d relay=%d inhibited=%d lockout=%d armed=%d busy=%d tx_muted=%d fan=%d mode=%d status_age_ms=%lu auto_pending=%d sensor_bad_mask=%u inlet_c=%.2f rh=%.2f evap_c=%.2f hot_c=%.2f heap=%lu min_heap=%lu largest_internal=%lu max_loop_us=%lu ota_state=%u ota_candidate=%lu ota_http=%d ota_result=%s",
       diagDevice,firmwareVersion,(unsigned long)firmwareBuild,(unsigned long)lastMqtt,systemName(),AutoAWGPolicy::name(control.state),AutoAWGPolicy::reason(control.fault),RecoveryInhibit::name(recovery.state),
       int(known),known?int(z.powerOn):-1,known?int(z.relayReported):-1,known?int(z.inhibited):-1,known?int(z.lockout):-1,int(zaf.isArmed()),int(zaf.isBusy()),int(zaf.txMuted()),known?int(z.fanSpeed):-1,known?int(z.mode):-1,(unsigned long)z.ageMs,int(autoEnablePending),unsigned(i.sensorBadMask),
-      (i.sensorBadMask&1)?NAN:i.air,(i.sensorBadMask&2)?NAN:i.rh,(i.sensorBadMask&4)?NAN:i.evap,(i.sensorBadMask&8)?NAN:i.hot,(unsigned long)ESP.getFreeHeap(),(unsigned long)ESP.getMinFreeHeap(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)maxLoop,unsigned(ota.stateCode()),(unsigned long)ota.candidateBuild(),ota.lastHttp());
+      (i.sensorBadMask&1)?NAN:i.air,(i.sensorBadMask&2)?NAN:i.rh,(i.sensorBadMask&4)?NAN:i.evap,(i.sensorBadMask&8)?NAN:i.hot,(unsigned long)ESP.getFreeHeap(),(unsigned long)ESP.getMinFreeHeap(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)maxLoop,unsigned(ota.stateCode()),(unsigned long)ota.candidateBuild(),ota.lastHttp(),otaResult);
     mqtt->publish(s);
   }
   void mqttCommand(const char* c){
@@ -453,7 +469,7 @@ private:
   }
   void serviceDiag(){
     switch(diagStep++){
-      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.5 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.6 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus();hx.printStatus();break;
       case 9: printAWGControl();break;
@@ -479,7 +495,7 @@ private:
     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
     "AWG2 isolated bench ONLY: bench wifi save | bench lan peer IP KEY | bench health peer IP KEY (or clear). Physically disconnect ZAFRO and disable SUP recovery.\n"
     "sheets status | url VALUE | key VALUE | save | on | off | test\n"
-    "ota status | check | on | off | update | acknowledge | auto on/off | event clear\n"
+    "ota status | check | update | cancel | acknowledge | event clear (on demand only)\n"
     "sd status | info | mount | unmount | test | files | stress | on | off\n"
     "sync status | now (request journal replay); sheets off pauses uploads, not SD logging\n"
     "hx status | hx clear; tare/cal require confirmed standby; memory; version\n"
@@ -550,14 +566,11 @@ private:
     else if(!strcmp(line,"memory"))memoryStatus();
     else if(!strcmp(line,"serial stats"))Serial.printf("SERIAL commands=%lu overflow=%lu max_loop_us=%lu rx_bytes=%lu invalid_bytes=%lu invalid_lines=%lu probe_matches=%lu\n",(unsigned long)commandCount,(unsigned long)overflowCount,(unsigned long)maxLoop,(unsigned long)serialInput.bytes,(unsigned long)serialInput.invalidBytes,(unsigned long)serialInvalidLines,(unsigned long)serialInput.probeMatches);
     else if(!strcmp(line,"ota status"))otaStatus();
-    else if(!strcmp(line,"ota update"))startOta();
-    else if(!strcmp(line,"ota auto on"))Serial.println(setAuto(true)?"OTA automatic installation ON (persistent)":"OTA auto setting failed");
-    else if(!strcmp(line,"ota auto off"))Serial.println(setAuto(false)?"OTA automatic installation OFF (persistent)":"OTA auto setting failed");
+    else if(!strcmp(line,"ota update"))requestOta(true);
     else if(!strcmp(line,"ota event clear")){if(!maintenance&&!bootPending&&clearEvent())Serial.println("OTA event discarded explicitly");else Serial.println("OTA event clear rejected");}
     else if(!strcmp(line,"ota acknowledge")){if(!maintenance&&!bootPending&&safeOta()){if(journal.magic==0x4f544101&&!saveOta(4)){Serial.println("OTA acknowledge failed: journal write");return;}installer.clear();failedMaintenance=false;Serial.println("OTA failure acknowledged; compressor not released");}else Serial.println("OTA acknowledge rejected");}
-    else if(!strcmp(line,"ota check"))Serial.println(ota.check()?"OTA check requested":"OTA unavailable");
-    else if(!strcmp(line,"ota on")){ota.enable(true);Serial.println("OTA polling ON");}
-    else if(!strcmp(line,"ota off")){ota.enable(false);Serial.println("OTA polling OFF; in-flight check may finish");}
+    else if(!strcmp(line,"ota check"))requestOta(false);
+    else if(!strcmp(line,"ota cancel")){if(otaRequestPending){ota.cancelOnce();otaRequestPending=false;otaResult="CANCELLED";}Serial.println("OTA pending request cancelled; in-flight check may finish without install");}
     else if(!strcmp(line,"sync status"))sheets.printSyncStatus();
     else if(!strcmp(line,"sync now"))Serial.println(sheets.syncNow()?"SYNC replay requested":"SYNC not configured or reset required");
     else if(!strcmp(line,"sheets status"))sheets.printStatus();
@@ -577,7 +590,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime();
     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.5 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.6 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"stop")&&control.owned()){control.stop(millis());Serial.println("AUTO stop requested: inhibit compressor; fans retained");}
     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}
