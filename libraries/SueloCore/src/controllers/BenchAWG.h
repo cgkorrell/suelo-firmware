@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include "../services/OtaInstaller.h"
 #include "../services/AwgLanService.h"
+#include "../services/AwgMqttService.h"
 #include <new>
 #include "../services/OtaAutoPolicy.h"
 #include <esp_ota_ops.h>
@@ -54,9 +55,10 @@ public:
     restoreServicePreferences(defaultSdOn);restoreAWGConfig();restoreTemperatureOffsets();
     if(p.sdCs>=0){if(!sd.begin(p.sdCs,p.sdClk,p.sdMosi,p.sdMiso))Serial.println("SD worker unavailable");else if(sdBootEnabled)sd.request(SdService::MOUNT);}
     if(enableLan){lan=new(std::nothrow) AwgLanService;if(lan&&!lan->begin(id,firmwareVersion,firmwareBuild)){delete lan;lan=nullptr;}if(!lan)Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN unavailable; control unaffected\n",id,firmwareVersion,(unsigned long)firmwareBuild);}
+    if(enableLan){mqtt=new(std::nothrow) AwgMqttService;if(mqtt&&!mqtt->begin(id,firmwareVersion,firmwareBuild,network)){delete mqtt;mqtt=nullptr;}if(!mqtt)Serial.println("AWG MQTT unavailable; control unaffected");}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     Serial.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.8.0 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.0 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
     Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -68,6 +70,9 @@ public:
     if(zaf.pairPending())return;
     serviceRecovery();
     commands();
+    if(zaf.pairPending())return;
+    serviceMqttCommand();
+    if(zaf.pairPending())return;
     serviceOta();serviceBootHealth();serviceEvent();serviceAuto();
     zaf.update(); if(zaf.pairPending())return;
     if(!wireReady&&millis()-wireRetry>=2000){
@@ -80,7 +85,7 @@ public:
     if(wirePins.jfan>=0)earth.update();
     hx.update(standbyIdle());fan.update();zaf.update();if(zaf.pairPending())return;
     serviceFanTest();serviceAWG();zaf.update();if(zaf.pairPending())return;
-    publishLan();
+    publishLan();publishMqtt();
     if(!maintenance&&!bootPending&&sheets.samplingEnabled()&&millis()-lastCloud>=60000){lastCloud=millis();cloudSample(false);}
     if(diagPeriodic&&!diagStep&&millis()-lastDiag>=300000)diagStep=1;
     if(diagStep){serviceDiag();return;}
@@ -89,6 +94,7 @@ public:
 private:
   const char* firmwareVersion=OTAConfig::VERSION;uint32_t firmwareBuild=OTAConfig::BUILD;
   AwgLanService* lan=nullptr;uint32_t lastLan=0;
+  AwgMqttService* mqtt=nullptr;uint32_t lastMqtt=0;
   AWGPins wirePins{};bool wireReady=false,telemetry=false,fanArmed=false;
   uint32_t wireRetry=0,lastPrint=0,lastDiag=0;
   char diagDevice[12]{};uint8_t diagStep=0;bool diagPeriodic=false;
@@ -340,6 +346,36 @@ private:
   bool standbyIdle(){auto s=zaf.getStatus();return s.valid&&s.powerKnown&&!s.powerOn&&!s.relayReported&&!zaf.isBusy();}
   // Explicit local bench provisioning only; never infer physical isolation from stale status.
   bool benchProvisionAllowed(){auto st=zaf.getStatus();return !strcmp(diagDevice,"AWG2")&&!nativeStatusSeen&&!st.valid&&recovery.state==RecoveryInhibit::WAIT_STATUS&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!fanTestActive&&!hx.busy()&&!zaf.isArmed()&&!zaf.isBusy()&&!zaf.txMuted()&&!fan.active()&&!fanArmed&&!autoInstall;}
+  void serviceMqttCommand(){
+    if(!mqtt)return;
+    mqtt->suspend(maintenance||bootPending);
+    AwgMqttService::Request r{};
+    if(mqtt->take(r,maintenance||bootPending)){
+      // Same dispatcher and all existing recovery/ownership/actuator guards.
+      command(awgmqtt::name(r.cmd));mqtt->finish(r,true);
+    }
+  }
+  void publishMqtt(){
+    if(!mqtt||!mqtt->active()||millis()-lastMqtt<500)return;
+    lastMqtt=millis();AwgMqttService::Snapshot s{};s.at=lastMqtt;s.valid=true;s.blocked=maintenance||bootPending;
+    auto z=zaf.getStatus();auto i=controlInput();bool known=z.valid&&z.powerKnown;
+    snprintf(s.text,sizeof s.text,"DEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.0 uptime_ms=%lu system=%s auto=%s fault=%s recovery=%s equipment_known=%d power=%d relay=%d inhibited=%d lockout=%d armed=%d busy=%d tx_muted=%d fan=%d mode=%d status_age_ms=%lu auto_pending=%d sensor_bad_mask=%u inlet_c=%.2f rh=%.2f evap_c=%.2f hot_c=%.2f heap=%lu min_heap=%lu largest_internal=%lu max_loop_us=%lu",
+      diagDevice,firmwareVersion,(unsigned long)firmwareBuild,(unsigned long)lastMqtt,systemName(),AutoAWGPolicy::name(control.state),AutoAWGPolicy::reason(control.fault),RecoveryInhibit::name(recovery.state),
+      int(known),known?int(z.powerOn):-1,known?int(z.relayReported):-1,known?int(z.inhibited):-1,known?int(z.lockout):-1,int(zaf.isArmed()),int(zaf.isBusy()),int(zaf.txMuted()),known?int(z.fanSpeed):-1,known?int(z.mode):-1,(unsigned long)z.ageMs,int(autoEnablePending),unsigned(i.sensorBadMask),
+      (i.sensorBadMask&1)?NAN:i.air,(i.sensorBadMask&2)?NAN:i.rh,(i.sensorBadMask&4)?NAN:i.evap,(i.sensorBadMask&8)?NAN:i.hot,(unsigned long)ESP.getFreeHeap(),(unsigned long)ESP.getMinFreeHeap(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)maxLoop);
+    mqtt->publish(s);
+  }
+  void mqttCommand(const char* c){
+    if(!strcmp(c,"status")){if(mqtt)mqtt->status();else Serial.println("MQTT unavailable");return;}
+    if(!strcmp(c,"off")){if(mqtt)mqtt->off();Serial.println("MQTT disabled until reboot; equipment state unchanged");return;}
+    bool safe=(standbyIdle()&&recovery.ready()&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!fanTestActive&&!hx.busy())||benchProvisionAllowed();
+    if(!safe){Serial.println("MQTT config rejected: confirmed standby or isolated AWG2 bench required");return;}
+    bool ok=false;
+    if(!strncmp(c,"configure ",10))ok=AwgMqttService::configure(diagDevice,c+10);
+    else if(!strcmp(c,"clear")){ok=AwgMqttService::clear(diagDevice);if(ok&&mqtt)mqtt->off();}
+    if(ok)Serial.println("MQTT configuration saved; reset to apply");
+    else Serial.println("MQTT config rejected; mqtt configure USER PASSWORD | mqtt clear");
+  }
   void publishLan(){
     if(!lan||millis()-lastLan<500)return;lastLan=millis();
     lanproto::Sample s{};s.at=lastLan;s.valid=true;
@@ -416,7 +452,7 @@ private:
   }
   void serviceDiag(){
     switch(diagStep++){
-      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.8.0 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.0 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus();hx.printStatus();break;
       case 9: printAWGControl();break;
@@ -425,7 +461,7 @@ private:
       case 6: network.printWifi();network.printTime();break;
       case 7: otaStatus();break;
       case 8: memoryStatus();break;
-      case 10: if(lan)lan->status();break;
+      case 10: if(lan)lan->status();if(mqtt)mqtt->status();break;
       default: Serial.printf("SERIAL commands=%lu overflow=%lu max_loop_us=%lu\n===== SUELO DIAGNOSTICS END =====\n",(unsigned long)commandCount,(unsigned long)overflowCount,(unsigned long)maxLoop);diagStep=0;lastDiag=millis();break;
     }
   }
@@ -437,6 +473,7 @@ private:
     "auto fan low/med/high/reset | auto drain [on/off] | auto defrost\n"
     "test fan start/status/stop/results (60 min, inhibited fan-only test)\n"
     "bind ROLE ROM, unbind ROLE, tare, cal GRAMS\n"
+    "mqtt status | configure USER PASSWORD | clear | off (local only; configure/clear in standby; reboot to apply)\n"
     "wifi status | reconnect | ssid VALUE | password VALUE | save | clear; time status | sync\n"
     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
     "AWG2 isolated bench ONLY: bench wifi save | bench lan peer IP KEY | bench health peer IP KEY (or clear). Physically disconnect ZAFRO and disable SUP recovery.\n"
@@ -488,7 +525,8 @@ private:
     if(fanTestActive||autoEnablePending){bool readOnly=!strcmp(line,"diag")||!strcmp(line,"diag on")||!strcmp(line,"diag off")||!strcmp(line,"auto status")||!strcmp(line,"zaf status")||!strcmp(line,"zaf stats")||!strcmp(line,"memory")||!strcmp(line,"ota status")||!strcmp(line,"test fan status")||!strcmp(line,"test fan results")||!strcmp(line,"test fan stop");if(!readOnly){Serial.println("Exclusive commissioning/activation operation in progress; use physical disconnect if needed");return;}}
     // Exclusive supervisor ownership of actuator commands and sensor configuration.
     if(control.owned()&&((!strncmp(line,"zaf ",4)&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"zaf raw on")&&strcmp(line,"zaf raw off"))||!strncmp(line,"fan ",4)||!strncmp(line,"bind ",5)||!strncmp(line,"unbind ",7)||!strcmp(line,"tare")||!strcmp(line,"hx tare")||!strncmp(line,"cal ",4)||!strcmp(line,"hx clear"))){Serial.println("AUTO owns actuators and sensor configuration; auto off first");return;}
-    if(!strcmp(line,"bench wifi save"))Serial.println(benchProvisionAllowed()&&network.saveCredentials()?"WiFi saved; reset to apply":"Bench WiFi save rejected");
+    if(!strncmp(line,"mqtt ",5))mqttCommand(line+5);
+    else if(!strcmp(line,"bench wifi save"))Serial.println(benchProvisionAllowed()&&network.saveCredentials()?"WiFi saved; reset to apply":"Bench WiFi save rejected");
     else if(!strncmp(line,"bench lan ",10))lanCommand(1,line+10,true);
     else if(!strncmp(line,"bench health ",13))lanCommand(0,line+13,true);
     else if(!strncmp(line,"health ",7))lanCommand(0,line+7);
@@ -538,7 +576,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime();
     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.8.0 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.9.0 | automatic OTA opt-in\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"stop")&&control.owned()){control.stop(millis());Serial.println("AUTO stop requested: inhibit compressor; fans retained");}
     else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}

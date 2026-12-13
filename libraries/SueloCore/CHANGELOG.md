@@ -1,3 +1,8 @@
+## 0.9.0 — direct AWG MQTT control candidate
+- Optional per-device TLS MQTT worker; local-only credential provisioning, clean sessions, expiring one-use command tokens and a narrow command allowlist.
+- Dispatch only on the existing AWG control loop; preserve native actuator, recovery, AUTO and OTA guards. Remote status distinguishes stale/unknown equipment and dispatch from confirmed state.
+- AWG2 first hardware qualification; no automatic restart or SUP1/HMI1 changes. WP1 remains separate.
+
 ## 0.8.0 — multi-device monitoring candidate
 - Extend read-only LAN telemetry with independently valid AWG measurements and SUP1 supervision snapshots.
 - Enable AWG1 LAN monitoring; retain all existing standby, actuator and restart guards. SUP1 serves HMI only.
