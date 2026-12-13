@@ -13,7 +13,9 @@
 namespace suelo {
 namespace {
 SemaphoreHandle_t lease=nullptr;
-std::atomic<bool> sdWaiting{false};
+std::atomic<bool> sdWaiting{false},mqttTls{false};
+std::atomic<uint32_t> httpsRequestedAt{0};
+std::atomic<bool> httpsRequested{false};
 constexpr uint32_t NO_DATA_MS=12000,TOTAL_BODY_MS=30000;
 int readBody(HTTPClient& http,String& response,size_t limit){
   String encoding=http.header("Transfer-Encoding");encoding.trim();
@@ -43,7 +45,19 @@ int readBody(HTTPClient& http,String& response,size_t limit){
 }
 }
 bool HttpsTransport::begin(){if(!lease)lease=xSemaphoreCreateMutex();return lease!=nullptr;}
-bool HttpsTransport::tryAcquire(){if(sdWaiting.load()||!lease||xSemaphoreTake(lease,0)!=pdTRUE)return false;if(sdWaiting.load()){xSemaphoreGive(lease);return false;}return true;}
+bool HttpsTransport::mqttPauseRequested(){return httpsRequested.load()&&uint32_t(millis()-httpsRequestedAt.load())<2000;}
+bool HttpsTransport::tryAcquire(){
+  if(sdWaiting.load()||!lease||xSemaphoreTake(lease,0)!=pdTRUE)return false;
+  if(sdWaiting.load()){xSemaphoreGive(lease);return false;}
+  if(mqttTls.load()){httpsRequestedAt.store(millis());httpsRequested.store(true);xSemaphoreGive(lease);return false;}
+  httpsRequested.store(false);return true;
+}
+bool HttpsTransport::tryAcquireMqtt(){
+  if(sdWaiting.load()||mqttPauseRequested()||!lease||xSemaphoreTake(lease,0)!=pdTRUE)return false;
+  if(sdWaiting.load()||mqttPauseRequested()||mqttTls.load()){xSemaphoreGive(lease);return false;}
+  mqttTls.store(true);return true;
+}
+void HttpsTransport::mqttReleased(){mqttTls.store(false);}
 bool HttpsTransport::tryAcquireStorage(){return lease&&xSemaphoreTake(lease,0)==pdTRUE;}
 void HttpsTransport::storageWaiting(bool waiting){sdWaiting.store(waiting);}
 void HttpsTransport::release(){if(lease)xSemaphoreGive(lease);}

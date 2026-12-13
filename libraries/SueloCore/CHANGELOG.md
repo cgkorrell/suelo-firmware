@@ -1,3 +1,8 @@
+## 0.9.5 — AWG on-demand OTA and shared TLS memory
+- AWG polling off by default, explicit auto opt-in preserved, optional polling every 15 minutes. Token-gated MQTT OTA check/update reuse the local dispatcher and native installation guards.
+- HTTPS requests briefly pause AWG MQTT and release TLS memory before starting; MQTT reconnects after the existing shared lease is released. SD does not require MQTT disconnection.
+- Replace broad GitHub trust store with Let's Encrypt X1/X2/YR/YE roots. Keep TLS verification and firmware hash/image validation.
+
 ## 0.9.4 — AWG MQTT integration candidate
 - Restore the direct SUP1/standalone-probe MQTT connection sequence; remove explicit TLS preconnect and short-write tracing.
 - Run the existing MQTT worker on core 1 at priority 1 (Arduino loop scheduling context), retaining the receive-poll yield, HTTPS handshake lease and control-loop command dispatch. No changes to credentials, CA, command policy or OTA.

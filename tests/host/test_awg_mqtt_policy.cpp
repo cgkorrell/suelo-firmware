@@ -8,6 +8,9 @@ int main(){
   const std::string token="0123456789abcdef0123456789abcdef";
   Gate g;g.issue(token.c_str(),100);
   assert(p("status").cmd==STATUS&&p("diag").cmd==DIAG);
+  assert(p("ota status").cmd==OTA_STATUS);
+  assert(p("ota check").cmd==INVALID&&p("ota update").cmd==INVALID);
+  assert(p("ota check "+token).cmd==OTA_CHECK&&p("ota update "+token).cmd==OTA_UPDATE);
   assert(p("zaf arm").cmd==INVALID);
   assert(p("zaf power toggle "+token).cmd==INVALID);
   assert(p("mqtt clear "+token).cmd==INVALID);

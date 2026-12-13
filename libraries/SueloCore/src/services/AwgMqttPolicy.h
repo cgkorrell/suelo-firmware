@@ -3,14 +3,14 @@
 #include <stddef.h>
 #include <string.h>
 namespace suelo { namespace awgmqtt {
-enum Command : uint8_t { INVALID, STATUS, DIAG, VERSION, MEMORY, ZAF_STATUS, AUTO_STATUS,
-                         ARM, POWER_ON, POWER_OFF, AUTO_ON, AUTO_OFF, STOP };
+enum Command : uint8_t { INVALID, STATUS, DIAG, VERSION, MEMORY, ZAF_STATUS, AUTO_STATUS, OTA_STATUS,
+                         ARM, POWER_ON, POWER_OFF, AUTO_ON, AUTO_OFF, STOP, OTA_CHECK, OTA_UPDATE };
 inline const char* name(Command c) {
-  static const char* const names[]={"invalid","status","diag","version","memory","zaf status","auto status",
-                                    "zaf arm","zaf power on","zaf power off","auto on","auto off","stop"};
-  return unsigned(c)<=STOP?names[c]:names[0];
+  static const char* const names[]={"invalid","status","diag","version","memory","zaf status","auto status","ota status",
+                                    "zaf arm","zaf power on","zaf power off","auto on","auto off","stop","ota check","ota update"};
+  return unsigned(c)<=OTA_UPDATE?names[c]:names[0];
 }
-inline bool changes(Command c){return c>=ARM&&c<=STOP;}
+inline bool changes(Command c){return c>=ARM&&c<=OTA_UPDATE;}
 struct Parsed {Command cmd=INVALID;char token[33]{};};
 inline bool hexToken(const char* s,size_t n){
   if(n!=32)return false;
@@ -20,7 +20,7 @@ inline bool hexToken(const char* s,size_t n){
 inline Parsed parse(const char* p,size_t n){
   Parsed out{};
   if(!p||!n||n>64)return out;
-  for(unsigned i=STATUS;i<=STOP;++i){
+  for(unsigned i=STATUS;i<=OTA_UPDATE;++i){
     auto c=Command(i);const char* s=name(c);size_t k=strlen(s);
     if(!changes(c)&&n==k&&!memcmp(p,s,k)){out.cmd=c;return out;}
     if(changes(c)&&n==k+33&&!memcmp(p,s,k)&&p[k]==' '&&hexToken(p+k+1,32)){

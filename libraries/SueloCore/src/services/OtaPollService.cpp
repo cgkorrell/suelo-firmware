@@ -27,6 +27,7 @@ bool OtaPollService::start(const char* device,const char* version,uint32_t build
 void OtaPollService::entry(void* p){static_cast<OtaPollService*>(p)->run();}
 void OtaPollService::run(){
   Snapshot s{};uint32_t next=millis();RetryBackoff backoff;bool wasConnected=false;
+  const bool awg=!strcmp(id,"AWG1")||!strcmp(id,"AWG2");
   for(;;){vTaskDelay(pdMS_TO_TICKS(250));bool connected=network?network->connected():onlineFn();if(connected&&!wasConnected){backoff.reset();next=millis();}wasConnected=connected;if(!connected||!(network?network->clockSynced():clockFn()))continue;
     if(!force.load()&&(!automatic.load()||int32_t(millis()-next)<0))continue;
     if(!HttpsTransport::tryAcquire())continue;
@@ -36,7 +37,7 @@ void OtaPollService::run(){
     HttpsTransport::release();s.http=code;++s.attempts;s.lastCheck=millis();s.busy=false;
     s.valid=code==200&&parseOtaManifest(body.c_str(),body.length(),id,slot,s.manifest);
     if(!s.valid)++s.failures;
-    xQueueOverwrite(snapshots,&s);if(s.valid)backoff.reset();next=millis()+(s.valid?OTAConfig::POLL_MS:backoff.failure());
+    xQueueOverwrite(snapshots,&s);if(s.valid)backoff.reset();next=millis()+(awg?900000U:s.valid?OTAConfig::POLL_MS:backoff.failure());
   }
 }
 bool OtaPollService::newer(OtaManifest& out){Snapshot s{};if(!snapshots||xQueuePeek(snapshots,&s,0)!=pdPASS||!s.valid||s.busy||millis()-s.lastCheck>120000||s.manifest.build<=currentBuild)return false;out=s.manifest;return true;}

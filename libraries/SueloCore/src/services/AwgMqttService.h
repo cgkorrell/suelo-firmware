@@ -86,7 +86,7 @@ private:
   void lose(bool graceful){
     online.store(false);session.fetch_add(1);gate.clear();
     if(graceful&&mqtt.connected()&&mqtt.publish(availTopic,"offline",true))mqtt.disconnect();
-    tls.stop();dirty=true;
+    tls.stop();HttpsTransport::mqttReleased();dirty=true;
   }
   void issue(uint32_t now){
     uint8_t random[16];esp_fill_random(random,sizeof random);char t[33]{};
@@ -130,19 +130,21 @@ private:
     for(;;){
       xQueuePeek(snapshots,&latest,0);
       uint32_t now=millis();
-      bool allowed=!disabled.load()&&!suspended.load()&&fresh(now)&&!latest.blocked&&net->connected()&&net->clockSynced();
+      bool pause=HttpsTransport::mqttPauseRequested();
+      bool allowed=!pause&&!disabled.load()&&!suspended.load()&&fresh(now)&&!latest.blocked&&net->connected()&&net->clockSynced();
       if(!allowed){
         if(disabled.load())phase.store(PH_DISABLED);
         else if(suspended.load()||latest.blocked)phase.store(PH_WAIT_MAINTENANCE);
+        else if(pause)phase.store(PH_WAIT_LEASE);
         else if(!fresh(now))phase.store(PH_WAIT_SNAPSHOT);
         else if(!net->connected())phase.store(PH_WAIT_WIFI);
         else phase.store(PH_WAIT_CLOCK);
-        if(online.load()||mqtt.connected())lose(true);
+        if(online.load()||mqtt.connected()){lose(true);if(pause)tried=false;}
       }
       else if(!mqtt.connected()){
         if(online.load())lose(false);
         if(!tried||uint32_t(now-lastTry)>=20000){
-          if(!HttpsTransport::tryAcquire())phase.store(PH_WAIT_LEASE);
+          if(!HttpsTransport::tryAcquireMqtt())phase.store(PH_WAIT_LEASE);
           else{
             tried=true;lastTry=now;attempts.fetch_add(1);phase.store(PH_CONNECTING);
             // Same direct connection sequence as SUP1 and the standalone AWG2 probe.
