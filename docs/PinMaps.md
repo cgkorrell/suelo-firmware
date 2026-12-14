@@ -30,3 +30,25 @@ Nov 29 provisional: SD CS13 SCK18 MOSI23 MISO19; Victron SE26 SW16. Earlier Nov 
 | DS18B20 data | 25 in reset-labelled diagram; 4 in alternate diagram — confirm actual wiring |
 
 No AWG external fan PWM, JFAN or intake SHT. Prior as-built maps above apply to the old boards only; confirm physical wiring and exhaust SHT I2C address before operating the new common board.
+
+## SUP1(r2) — as built and individually bench-tested, 2026-12-14
+
+Supersedes all earlier SUP1 pin proposals and the r1 relay pin map. Do not flash r1 firmware on r2: GPIO21 is now fan PWM.
+
+| Function | GPIO |
+|---|---:|
+| Earth tube DS18B20 1-Wire | 4 |
+| Earth tube fan PWM | 21 |
+| Plenum SHT31 SCL / SDA | 17 / 16 |
+| Relay IN1 / IN2 | 25 / 26 |
+| Relay NC1 / NC2 feedback | 32 / 33 |
+| SD CS / MOSI / CLK / MISO | 22 / 23 / 18 / 19 |
+
+- Fan driver: existing two-transistor circuit and AC Infinity fan, tested; stops when ESP32 loses power. Operational default OFF; useful range OFF or 50–100%. Reuse working PWM polarity, not the temporary sketch's full-speed end state.
+- DS18B20: 2.2 kΩ pull-up. Detected ROMs `28-AC-FC-D2-00-00-00-BE`, `28-A2-B7-1A-00-00-00-11`, `28-46-8B-1A-00-00-00-41`. Physical role assignments not yet specified. Intermittent disappearance/CRC errors; retain existing recovery and investigate during integration.
+- SHT31: address 0x44; temperature/RH verified. Retry initialization if absent.
+- Relays: active HIGH; NC feedback LOW resting, HIGH actuated, 10 kΩ pull-ups to 3.3 V. Twenty alternating 500 ms actuations and all 22 feedback checks passed. Actual NO-to-EN resets and physical AWG channel mapping still to be verified. Retain existing bounded reset pulse.
+- SD: 3.3 V reader, 32 GB SDHC, 10 kΩ MISO pull-up to 3.3 V, SPI 4 MHz. Initialization and two exact read/write tests passed; repaired CLK connection. Reuse existing logging, no temporary SD diagnostics.
+- Differential pressure sensor deferred; report unavailable, no feedback control yet.
+
+Standalone hardware testing complete; integrated firmware and actual AWG resets not yet tested.

@@ -1,4 +1,4 @@
-# Engineering backlog — December 13, 2026
+# Engineering backlog — December 14, 2026
 
 Current priorities for the revised architecture; supersedes the HMI1 build 10001 backlog. Historical qualifications and decisions remain in git history and existing device-specific documents.
 
@@ -8,7 +8,7 @@ Current priorities for the revised architecture; supersedes the HMI1 build 10001
 | P1 | AWG local controller | Remove intake demand, intake-temperature fan algorithm, intake SHT, earth sensors/PWM and their commands; preserve native inhibit/release, local safety and defrost/drainage. Update OTA boot-health requirements for sensors actually installed. |
 | P1 | AWG start/stop | Common USB/MQTT/LAN dispatcher. Reuse existing native sequencing (recovery, arm, power, inhibit, off dwell); explicitly report accepted/waiting/unavailable rather than falsely reporting dispatch as success. Preserve token-gated MQTT and authenticated LAN. |
 | P1 | AWG build/OTA | Compile common AWG once, preserve device-specific manifest targets and immutable provenance; update existing build scripts/tests, not release infrastructure. |
-| P1 | SUP1 (separate workstream) | Confirm board wiring, plenum and earth sensors, fan PWM, unchanged reset behavior; simple change-driven zero/one/two scheduling, 10 s request stagger, coarse AWG state. |
+| P1 | SUP1 (separate workstream) | SUP1(r2) assembled and individual circuits bench-tested; use final pin map in PinMaps.md. Integrate plenum/earth sensors, fan default OFF (OFF or 50–100%), SD logging, on-demand OTA and existing hardwired resets; simple change-driven zero/one/two scheduling, 10 s request stagger, coarse AWG state. Intermittent DS18B20 and actual NO-to-EN resets/channel mapping remain integration items; no further standalone qualification. |
 | P1 | PMON (separate workstream) | Recover earlier working source, reconcile actual wiring and validate measured inputs before automatic energy scheduling. |
 | P2 | HMI/dashboard | Adapt to SUP1 intake/earth telemetry and common AWG production state; no fabricated legacy values. |
 | P2 | Integrated operating test | Confirm identities and retained settings, start/stop with local protections, defrost/drainage, measured water, logging and legitimate OTA update. Verify scheduling without WAN; do not repeat already demonstrated standalone MQTT checks. |
