@@ -1,3 +1,7 @@
+## 0.9.8 — SUP1(r2) integration candidate
+- SUP1 uses explicit one-shot OTA requests, sharing the existing TLS memory lease with MQTT. HMI polling unchanged.
+- Expose SDCardDriver end() to release card resources after SUP1 logging. No new storage service.
+
 ## 0.9.7 — AWG consolidation development
 - Retire the temporary 60-minute native fan stress test and its associated test-only exclusion conditions; preserve manual native fan commands, compressor controls, recovery and maintenance guards.
 - Development change only; no new AWG release or hardware qualification implied.
