@@ -17,3 +17,16 @@ No SD reader installed, no tipping bucket pin confirmed in latest as-built list,
 
 ## PowerMonitor (unchanged; disabled scaffold)
 Nov 29 provisional: SD CS13 SCK18 MOSI23 MISO19; Victron SE26 SW16. Earlier Nov 16 SE26 SW27, battery RX16 TX17 conflict with SW16. BMS and Zeta pins unresolved. Do not activate until confirmed. Hardware: two Victron SmartSolar MPPT 250/60-Tr, two ExpertPower EP48100 batteries, one Zetawale 2500W 48V inverter (historical models).
+
+## Revised common AWG board — supplied 2026-12-13 (not yet verified as built)
+
+| Function | GPIO |
+|---|---:|
+| SUP1 hardwired reset | EN (active low via relay) |
+| ZAFRO ESP TX / RX | 32 / 35 |
+| SD MOSI / CS / MISO / CLK | 23 / 22 / 19 / 18 |
+| Exhaust SHT SDA / SCL | 17 / 16 |
+| HX711 DT / SCK | 14 / 13 |
+| DS18B20 data | 25 in reset-labelled diagram; 4 in alternate diagram — confirm actual wiring |
+
+No AWG external fan PWM, JFAN or intake SHT. Prior as-built maps above apply to the old boards only; confirm physical wiring and exhaust SHT I2C address before operating the new common board.

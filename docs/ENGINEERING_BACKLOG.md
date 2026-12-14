@@ -1,27 +1,23 @@
-# Engineering backlog — after HMI1 build 10001
+# Engineering backlog — December 13, 2026
 
-| Priority | Work | Status / acceptance criteria |
+Current priorities for the revised architecture; supersedes the HMI1 build 10001 backlog. Historical qualifications and decisions remain in git history and existing device-specific documents.
+
+| Priority | Work | Completion |
 |---|---|---|
-| P1 | ARCH-001/007/008 | Core 0.6.0 metadata, changelog, guarded overlay, compatibility policy; this package, pending CI/merge |
-| P1 | ARCH-002/003 | Five-device compile + PR workflow in place; enforce remote branch protection manually |
-| P1 | ARCH-004/005/011 | CI artifact provenance and release inventory; record qualified HMI1 binary hash and tag approved sources; this package pending CI |
-| P1 | ARCH-006 | Decouple AWG1/AWG2 identity in next AWG2 release; preserve existing AWG1 behavior |
-| P1 | AWG2 | Consolidated heartbeat responder (SUP1 UDP protocol) + authenticated read-only LAN telemetry producer (HMI1 UDP protocol); qualify real target boot and no unintended reset |
-| P1 | SUP1 | Sanitized token-free local telemetry producer, accumulated token handling/disarm improvements, real AWG2 reboot verification; retain AWG1 service lock until planned maintenance |
-| P1 | ARCH-012/013 | Check selected local Arduino library paths, preserve old APIs with regression compilation and targeted tests |
-| P1 | NET | DHCP reservations, actual WAN loss and local operation integration |
-| P2 | PMON | Version/build identity and measured power telemetry; keep hardware disabled until qualified |
-| P2 | HMI1 | LAN-first defaults, persistent MQTT disable, local touchscreen OTA, improved proportional/antialiased typography, optional MQTT only; smoke tests |
-| P2 | ARCH-009/010 | Runtime dependency provenance and protocol/NVS schema versions in next substantive releases |
-| P2 | AWG1 | Integrate qualified AWG2 capabilities in planned maintenance, leave operating unit unchanged now |
-| P2 | Field | OTA interrupted download, corrupted images, power interruption, rollback, cold-start and endurance qualification as applicable |
-| P3 | HMI1 | Optional microSD/audio/expansion tests |
+| P1 | AWG common application | One sketch and compiled binary; explicit persistent AWG1/AWG2 identity with existing NVS calibration, credentials, sensor bindings and OTA journal retained. Unconfigured identity must not default to AWG2 or activate hardware. |
+| P1 | AWG local controller | Remove intake demand, intake-temperature fan algorithm, intake SHT, earth sensors/PWM and their commands; preserve native inhibit/release, local safety and defrost/drainage. Update OTA boot-health requirements for sensors actually installed. |
+| P1 | AWG start/stop | Common USB/MQTT/LAN dispatcher. Reuse existing native sequencing (recovery, arm, power, inhibit, off dwell); explicitly report accepted/waiting/unavailable rather than falsely reporting dispatch as success. Preserve token-gated MQTT and authenticated LAN. |
+| P1 | AWG build/OTA | Compile common AWG once, preserve device-specific manifest targets and immutable provenance; update existing build scripts/tests, not release infrastructure. |
+| P1 | SUP1 (separate workstream) | Confirm board wiring, plenum and earth sensors, fan PWM, unchanged reset behavior; simple change-driven zero/one/two scheduling, 10 s request stagger, coarse AWG state. |
+| P1 | PMON (separate workstream) | Recover earlier working source, reconcile actual wiring and validate measured inputs before automatic energy scheduling. |
+| P2 | HMI/dashboard | Adapt to SUP1 intake/earth telemetry and common AWG production state; no fabricated legacy values. |
+| P2 | Integrated operating test | Confirm identities and retained settings, start/stop with local protections, defrost/drainage, measured water, logging and legitimate OTA update. Verify scheduling without WAN; do not repeat already demonstrated standalone MQTT checks. |
+| P2 | Field experiments | Establish real energy thresholds and water/kWh; defer pressure feedback and optimization until hardware and measurements exist. |
 
-HMI1 build 10001: essential bench tests passed, real controller telemetry/WAN outage/actual OTA not yet qualified. SUP1 build 50001: principal bench tests passed, field qualification pending. Use consolidated builds and risk-proportionate manual tests.
+## AWG source review / pending decisions
 
-## AWG2 build 60001 candidate
-
-- P1: Verify actual SD wiring, mount/test, enable persistent journal. AWG1 SD previously qualified; AWG2 reader physically installed, firmware integration pending.
-- P1: Qualify actual AWG2-to-SUP1 heartbeat and physical reboot, then HMI1 local telemetry. No automatic target restart requests enabled.
-- P2: Display calibrated HX711 mass (`hx_g`) on HMI1, then implement validated cumulative production across drainage/tare; tipping-bucket inputs remain disabled.
-- P2: Preserve AWG1 independent identity; no deployment of regression builds under previously used IDs.
+- Both old sketches call BenchAWG with different identity, PWM and SD default. New board pinouts supplied by the user differ only in the shown DS18B20 data pin (GPIO25 vs GPIO4); confirm actual common wiring before choosing. Exhaust SHT is currently addressed at 0x45; verify actual address.
+- Preserve old NVS keys (ds_, hx_, wifi_, sheet_, awglan_, awgmqtt_, ota_ plus awcfg1/tempofs1 structures); do not erase flash or silently reinterpret calibration. Remove obsolete config fields from active behavior while preserving old binary layout or explicitly migrate.
+- AutoAWGPolicy currently gates release on RH, selects fan from intake temperature, and requires intake validity. BenchAWG also checks intake/earth in OTA boot validation, MQTT diagnostics, LAN and Sheets; remove all active dependencies. Preserve existing reset-health OK/BUSY meaning when exposing coarse scheduling state.
+- Current auto-on assumes native equipment powered/armed and fresh sensors; simple start must coordinate these existing commands rather than merely alias auto on. Current MQTT completion denotes dispatch, not actual acceptance.
+- Temporary fan-only stress-test runtime retired on the common-AWG branch; retain normal native fan control. No integrated candidate yet.

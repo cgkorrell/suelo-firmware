@@ -1,3 +1,7 @@
+## 0.9.7 — AWG consolidation development
+- Retire the temporary 60-minute native fan stress test and its associated test-only exclusion conditions; preserve manual native fan commands, compressor controls, recovery and maintenance guards.
+- Development change only; no new AWG release or hardware qualification implied.
+
 ## 0.9.6 — AWG command-driven OTA
 - Remove AWG periodic polling, persistent auto-install opt-in and scheduling. SUP1/HMI1 polling remains unchanged.
 - One explicit `ota update` request fetches a fresh manifest and, if newer, enters existing maintenance only after confirmed compressor-off manual state at request and install time. No automatic retry or delayed install; pending request expires in 60 seconds. `ota check` is read-only with respect to equipment; `ota cancel` cancels a pending local request, not an active flash.
