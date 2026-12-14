@@ -380,7 +380,7 @@ bool healthCommand(const String& s,bool remote){
   if(s=="watchdog on"){Serial.println("Automatic reset retired; use explicit reset");return true;}
   if(s=="health clear awg1"||s=="health clear awg2"){watchdogOpted=false;Serial.println(health.clear(s.endsWith("1")?0:1)?"HEALTH cleared":"HEALTH clear failed");return true;}
   char id[8],ip[40],key[65],extra;if(sscanf(s.c_str(),"health %7s %39s %64s %c",id,ip,key,&extra)==3&&(!strcmp(id,"awg1")||!strcmp(id,"awg2"))){watchdogOpted=false;Serial.println(health.configure(!strcmp(id,"awg1")?0:1,ip,key)?"HEALTH saved; key hidden":"HEALTH_REJECT invalid IP/key or storage failure");return true;}
-  Serial.println("HEALTH commands: health awg1 IP KEY | health awg2 IP KEY | health clear awg1/awg2 | health status | watchdog on/off/status");return true;
+  Serial.println("HEALTH commands: health awg1 IP KEY | health awg2 IP KEY | health clear awg1/awg2 | health status | watchdog status");return true;
 }
 void serviceHealth(){
   uint32_t now=millis();if(otaBlocked()||otaRequested)return;health.service(now);now=millis();
@@ -412,7 +412,7 @@ void help() {
   Serial.println("lan peer IP KEY | lan clear | lan status (local HMI only, policy off/disarmed)");
   Serial.println("ota status | ota check | ota update | ota acknowledge");
   Serial.println("Config applies on reboot. Target policy (serial and MQTT): policy off | policy awg1 | policy awg2 | policy both; fault clear (local, disarmed).");
-  Serial.println("fault status | policy status | recovery on/off/status | health awg1/awg2 IP KEY | health clear awg1/awg2 | health status | watchdog on/off/status | memory");
+  Serial.println("fault status | policy status | recovery on/off/status | health awg1/awg2 IP KEY | health clear awg1/awg2 | health status | watchdog status | memory");
   Serial.println("fan duty 0/50..100 | fan status | sensors status | sensors inventory | sd on/off/status");
   Serial.println("schedule off/0/1/2/auto/status | schedule limits MIN_C MIN_RH SOC1 SOC2 SOLAR1_W SOLAR2_W | schedule sim SOC SOLAR_W LOAD_W (USB only) | schedule sim off");
   Serial.println("MQTT disarm: current boot only; use existing recovery-token policy off for persistent disable. AWG1/both authorization local only.");

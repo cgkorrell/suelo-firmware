@@ -25,7 +25,7 @@ inline const char* resultName(BootResult r){switch(r){case BootResult::PENDING:r
 // Production state is independent of the existing reset-health state.
 enum class Production { LEGACY, READY, ON, STANDBY, OFF, UNAVAILABLE };
 inline const char* productionName(Production p){switch(p){case Production::READY:return "READY";case Production::ON:return "ON";case Production::STANDBY:return "STANDBY";case Production::OFF:return "OFF";case Production::UNAVAILABLE:return "UNAVAILABLE";default:return "LEGACY";}}
-inline Production productionState(const char* p){for(auto s:{Production::READY,Production::ON,Production::STANDBY,Production::OFF,Production::UNAVAILABLE})if(!strcmp(p,productionName(s)))return s;return Production::LEGACY;}
+inline Production productionState(const char* p){if(!strcmp(p,"READY"))return Production::READY;if(!strcmp(p,"ON"))return Production::ON;if(!strcmp(p,"STANDBY"))return Production::STANDBY;if(!strcmp(p,"OFF"))return Production::OFF;if(!strcmp(p,"UNAVAILABLE"))return Production::UNAVAILABLE;return Production::LEGACY;}
 struct Target {
  IPAddress ip;uint8_t key[32]={};bool configured=false,seen=false,waiting=false;
  char challenge[33]={},boot[33]={},before[33]={};
@@ -64,10 +64,11 @@ public:
  void accept(char* buf,const IPAddress& peer,uint32_t now){
   char id[8],challenge[33],boot[33],uptimeText[12],state[16],tag[65],extra,prod[16],seconds[12];
   Production production=Production::LEGACY;uint32_t operatingSeconds=0;
-  if(sscanf(buf,"SUPH1 R %7s %32s %32s %11s %15s %15s %11s %64s %c",id,challenge,boot,uptimeText,state,prod,seconds,tag,&extra)==8){
+  if(sscanf(buf,"SUPH1 R %7s %32s %32s %11s %15s %64s %c",id,challenge,boot,uptimeText,state,tag,&extra)!=6){
+    if(sscanf(buf,"SUPH1 R %7s %32s %32s %11s %15s %15s %11s %64s %c",id,challenge,boot,uptimeText,state,prod,seconds,tag,&extra)!=8)return;
     production=productionState(prod);if(production==Production::LEGACY)return;
     uint64_t n=0;for(const char* p=seconds;*p;p++){if(*p<'0'||*p>'9')return;n=n*10+unsigned(*p-'0');}if(n>UINT32_MAX)return;operatingSeconds=uint32_t(n);
-  }else if(sscanf(buf,"SUPH1 R %7s %32s %32s %11s %15s %64s %c",id,challenge,boot,uptimeText,state,tag,&extra)!=6)return;
+  }
   int ch=!strcmp(id,"AWG1")?0:!strcmp(id,"AWG2")?1:-1;if(ch<0)return;auto& a=t[ch];
   if(!a.configured||!(peer==a.ip)||!a.waiting||expired(now,a.sent,5000)||strcmp(challenge,a.challenge)||!hexOK(boot,32)||!hexOK(tag,64)){a.rejected++;return;}
   size_t un=strlen(uptimeText);if(!un||un>10){a.rejected++;return;}uint64_t u=0;for(size_t i=0;i<un;i++){if(uptimeText[i]<'0'||uptimeText[i]>'9'){a.rejected++;return;}u=u*10+(uptimeText[i]-'0');}if(u>UINT32_MAX){a.rejected++;return;}

@@ -13,6 +13,8 @@ int main(){Monitor m;const char* key="000102030405060708090a0b0c0d0e0f1011121314
  issue(11000);accept(make(boot1,111,"RESTART_SAFE"),peer,11001);assert(a.requests==2);issue(12000);accept(make(boot1,112,"BUSY"),peer,12001);assert(a.requests==0);
  m.beforePulse(1,12002);assert(!strcmp(a.before,boot1));m.afterPulse(1,true,13003);assert(a.result==BootResult::PENDING&&a.verifyAccepted==a.accepted);issue(14000);accept(make(boot2,1,"OK"),peer,14001);assert(a.accepted!=a.verifyAccepted&&strcmp(a.before,a.boot)!=0);
  issue(15000);accept(make(boot2,2,"OK"),peer,20000);assert(a.uptime==1);
+ issue(21000);accept(make(boot2,8,"BUSY ON 12345"),peer,21001);assert(a.production==Production::ON&&a.operatingSeconds==12345);
+ issue(22000);accept(make(boot2,9,"OK"),peer,22001);assert(a.production==Production::LEGACY);
  m.disconnect();assert(!a.seen&&!a.waiting&&a.requests==0);
  std::cout<<"PASS production heartbeat parser: HMAC, IP, replay, freshness, uptime, request streak, new boot, timeout\n";
 }

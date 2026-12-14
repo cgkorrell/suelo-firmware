@@ -35,8 +35,8 @@ public:
  }
  void sensors(){plenum.update();earth.update();}
  void fields(char* out,size_t cap,const suphealth::Monitor& h)const{
-  snprintf(out,cap,"plenum_c=%.2f plenum_rh=%.2f earth_in_c=%.2f earth60_c=%.2f earth120_c=%.2f pressure_pa=NA fan_duty=%u fan_ok=%d sd_enabled=%d sd_ok=%d sd_writes=%lu sd_errors=%lu power_source=%s soc=%.1f solar_w=%.1f load_w=%.1f schedule=%d limits=%d desired=%u selected=%u pending=%u awg1=%s awg2=%s",
-    value(plenum.temperature),value(plenum.humidity),value(earth.readings[3]),value(earth.readings[4]),value(earth.readings[5]),fan.duty(),fanOK,sdEnabled,sd.health.valid,(unsigned long)sd.health.ok,(unsigned long)sd.health.fail,sim?"SIM":"NONE",soc,solar,load,mode,limitsSet,desired,unsigned(plan),unsigned(pending),state(h,0),state(h,1));
+  snprintf(out,cap,"plenum_c=%.2f plenum_rh=%.2f earth_in_c=%.2f earth60_c=%.2f earth120_c=%.2f pressure_pa=NA fan_duty=%u fan_ok=%d sd_enabled=%d sd_ok=%d sd_ok_count=%lu sd_errors=%lu power_source=%s soc=%.1f solar_w=%.1f load_w=%.1f schedule=%d limits=%d desired=%u selected=%u pending=%u awg1=%s awg2=%s",
+    value(plenum.temperature),value(plenum.humidity),value(earth.readings[3]),value(earth.readings[4]),value(earth.readings[5]),fanOK?fan.duty():0,fanOK,sdEnabled,sd.health.valid,(unsigned long)sd.health.ok,(unsigned long)sd.health.fail,sim?"SIM":"NONE",soc,solar,load,mode,limitsSet,desired,unsigned(plan),unsigned(pending),state(h,0),state(h,1));
  }
  void report(const suphealth::Monitor& h)const{char b[480];fields(b,sizeof b,h);Serial.println(b);}
  bool command(const String& s,bool remote,const suphealth::Monitor& h){
