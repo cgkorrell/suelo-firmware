@@ -1,3 +1,6 @@
+## 0.10.2 — bind production request to heartbeat uptime
+- Include existing signed response uptime in the SUP production command; accept once per uptime second, including duplicate query/reconnect cases. Older monitor-only health remains compatible. SUP1 80301 required for production requests to AWG 80201. Report pending production transitions and allow ordinary native stop despite an OTA failure latch.
+
 ## 0.10.1 — explicit AWG production requests
 - Common start/stop from USB, authenticated MQTT and SUP challenge response. Native power, inhibit, off dwell and standby remain acknowledged local operations. Coarse production and confirmed relay seconds per boot added to existing heartbeat. Safe manual reboot/reset and explicit isolated USB bench reboot.
 - Remove inactive AWG external PWM, earth and intake command paths; preserve NVS and Sheets schema placeholders. Inventory distinguishes pending conversions. No SUP/HMI behavior change required for existing links.

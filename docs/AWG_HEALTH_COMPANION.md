@@ -1,27 +1,9 @@
-# Optional AWG-side heartbeat integration
+# AWG local health and production requests — rev2 candidate (AWG 80201, SUP1 80301)
 
-SUP1 50001 can poll an authenticated local responder. The companion header is included, but no AWG controller or shared AWG version is changed by this overlay. Do not publish or update AWG1 just to test this release. First qualify SUP1 with the PC simulator, then integrate the responder in the next planned AWG functional release. The patch was generated against `Development.zip`'s BenchAWG.h (AWG version 0.5.0-rc1-fix4 / build 50005 in that archive); your actual current AWG code may be newer. Review differences and merge manually if needed. No changes to AWG actuator policy are intended. The added service is called after protocol-pair servicing and before logging; measure actual maximum loop latency and memory under combined load.
+Existing authenticated health and HMI telemetry links retain their peer IPs and 64-character hex keys. SUP polls `SUPH1 Q DEVICE CHALLENGE`; AWG signs `SUPH1 R DEVICE CHALLENGE BOOT UPTIME HEALTH PRODUCTION OPERATING_SECONDS` with the existing HMAC-SHA256. Health OK/BUSY remains separate from production READY/ON/STANDBY/UNAVAILABLE (OFF reserved). `OPERATING_SECONDS` counts confirmed native relay time per boot, not lifetime. Legacy responses are monitor-only.
 
-To inspect whether the patch matches (optional PowerShell in repository root):
+SUP uses the last fresh accepted heartbeat to send `SUPH1 C DEVICE CHALLENGE BOOT UPTIME start|stop HMAC`. AWG checks the configured peer IP/port, exact HMAC, boot, challenge, response uptime and age; each response uptime second allows one command at most. No other command or authority is introduced. The controller loop handles the request; the native status and local protection govern acceptance and timing. AWG 80201 requires SUP1 80301 for production commands. Keep scheduling off until both are installed and connected native power-on, inhibit, dwell, stop and failover are verified. Reset relay and watchdog policy unchanged. No automatic power-on on AWG boot.
 
-```
-git apply --check docs/AWG_health_companion.patch
-```
+Local provisioning (existing NVS settings persist): on AWG `health peer SUP_IP KEY` in confirmed standby, or `bench health peer SUP_IP KEY` on explicitly isolated bench; SUP `health awg1 IP KEY` / `health awg2 IP KEY`; `health status` on either device. HMI remains read-only.
 
-Only after reviewing the patch, applying it (or merging manually), and assigning a new AWG version/build higher than the currently deployed one should you commit and push via GitHub Desktop. Test on AWG2 first with the compressor/mains isolated. Do not publish AWG1 under an already published build number. Actual target compile and field testing have not occurred.
-
-On AWG2 serial in confirmed standby (no active AUTO, maintenance, fan test or pending ZAF command):
-
-```
-sup health peer 192.168.1.224 KEY
-sup health status
-```
-
-On SUP1 serial while disarmed:
-
-```
-health awg2 AWG2_LAN_IP KEY
-health status
-```
-
-Use a different 64-character random hex key for each real target. Both machines need stable LAN addresses. The responder is read-only on the network: it never accepts network actuator commands. `sup health request` is a local bench request for 60s; it emits RESTART_SAFE only while verified standby and idle; `sup health cancel` clears it. It is not an autonomous AWG recovery policy. `sup health clear` removes the stored peer and key (standby required). Do not enable SUP1 watchdog in production until end-to-end safe-state tests are complete. Normal monitor-only mode is sufficient to verify observed target reboots after manual reset. The response OK reports reachability of the AWG application loop, not process health. Any future richer health status should be separately validated.
+The previous optional companion patch is historical and must not be applied to rev2 firmware.

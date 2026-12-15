@@ -26,13 +26,14 @@ enum class Production : uint8_t { LEGACY, READY, ON, STANDBY, OFF, UNAVAILABLE }
 inline const char* productionName(Production p){switch(p){case Production::READY:return "READY";case Production::ON:return "ON";case Production::STANDBY:return "STANDBY";case Production::OFF:return "OFF";case Production::UNAVAILABLE:return "UNAVAILABLE";default:return "LEGACY";}}
 enum class Request : uint8_t { NONE, START, STOP };
 struct CommandChallenge {
- char nonce[33]{};uint32_t at=0;bool available=false;
- void clear(){available=false;nonce[0]=0;}
- void issue(const char* n,uint32_t now){clear();if(hex(n,32)){memcpy(nonce,n,33);at=now;available=true;}}
+ char nonce[33]{};uint32_t at=0,uptime=0;bool available=false,issued=false;
+ void clear(){available=false;}
+ // At most one command challenge per response uptime second; duplicate queries cannot rearm it.
+ void issue(const char* n,uint32_t now,uint32_t up){if(issued&&up==uptime)return;clear();if(hex(n,32)){memcpy(nonce,n,33);at=now;uptime=up;available=issued=true;}}
  Request consume(const char* packet,size_t len,const char* id,const char* boot,const uint8_t* key,uint32_t now){
   if(!available||uint32_t(now-at)>=5000||!packet)return Request::NONE;
   for(auto r:{Request::START,Request::STOP}){
-   char body[128],expected[200];int n=snprintf(body,sizeof body,"SUPH1 C %s %s %s %s",id,nonce,boot,r==Request::START?"start":"stop");
+   char body[128],expected[200];int n=snprintf(body,sizeof body,"SUPH1 C %s %s %s %lu %s",id,nonce,boot,(unsigned long)uptime,r==Request::START?"start":"stop");
    if(n<=0||size_t(n)>=sizeof body||!sign(key,body,expected,sizeof expected)||len!=strlen(expected))continue;
    unsigned diff=0;for(size_t i=0;i<len;i++)diff|=unsigned(uint8_t(packet[i])^uint8_t(expected[i]));
    if(!diff){clear();return r;}

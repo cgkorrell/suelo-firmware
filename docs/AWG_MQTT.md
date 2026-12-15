@@ -1,3 +1,9 @@
+## Current common rev2 command changes (0.8.2 / 80201 candidate)
+
+`start TOKEN`, `stop TOKEN`, `reboot TOKEN` and `reset TOKEN` use the existing MQTT token gate. Start requests native power/inhibition and local dwell; stop requests inhibition followed by native standby. Reboot/reset requires a confirmed safe manual state and idle storage; stop first. For physically isolated bench hardware only, local USB `bench reboot` is available. Missing native status is not proof of isolation for remote reboot. Verify new status, not dispatch messages. Legacy direct native and auto commands remain for experiments. `production`, `operating_s` (per boot confirmed relay seconds), `outlet_c` and `outlet_rh` replace obsolete intake/PWM reporting. No release or connected ZAFRO test yet.
+
+---
+
 # AWG direct MQTT control (0.7.6 / 70601)
 AWG2 first; do not install on operating AWG1 until AWG2 passes. SUP1 remains reset authority. HMI1 and WP1 unchanged.
 

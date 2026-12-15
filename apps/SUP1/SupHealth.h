@@ -55,7 +55,7 @@ public:
  // Use the existing authenticated heartbeat challenge once, not a new session or lease.
  bool request(int ch,bool start,uint32_t now){
   auto& a=t[ch];if(!bound||!fresh(ch,now)||a.waiting||a.production==Production::LEGACY||a.commandAccepted==a.accepted||expired(now,a.received,5000))return false;
-  char body[128],tag[65],out[200];snprintf(body,sizeof body,"SUPH1 C %s %s %s %s",name(ch),a.challenge,a.boot,start?"start":"stop");
+  char body[128],tag[65],out[200];snprintf(body,sizeof body,"SUPH1 C %s %s %s %lu %s",name(ch),a.challenge,a.boot,(unsigned long)a.uptime,start?"start":"stop");
   if(!mac(a.key,body,tag))return false;
   int n=snprintf(out,sizeof out,"%s %s",body,tag);
   if(n<=0||size_t(n)>=sizeof out||!udp.beginPacket(a.ip,42100)||udp.write((const uint8_t*)out,size_t(n))!=size_t(n)||!udp.endPacket())return false;

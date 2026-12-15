@@ -40,12 +40,11 @@ class AwgLanService {
   QueuedRequest job{request,now};if(xQueueSend(requests,&job,0)!=pdPASS)q.rejected++;return;
  }
  if(!lanproto::challenge(packet,size_t(r),d?"HMIT1":"SUPH1",id,nonce)){q.rejected++;return;}
- if(!d)q.command.clear();
  if(!lanproto::fresh(s,now))return; // Do not mask a stalled controller loop.
  char body[512],out[600];uint32_t up=uint32_t(esp_timer_get_time()/1000000);
  bool ok=d?lanproto::hmiBody(body,sizeof body,id,nonce,version,build,up,s,now):lanproto::healthBody(body,sizeof body,id,nonce,boot,up,s,now);
  if(!ok||!lanproto::sign(q.key,body,out,sizeof out)){q.rejected++;return;}
- size_t bytes=strlen(out);if(q.udp.beginPacket(ip,port)&&q.udp.write((const uint8_t*)out,bytes)==bytes&&q.udp.endPacket()){q.accepted++;if(!d)q.command.issue(nonce,now);}
+ size_t bytes=strlen(out);if(q.udp.beginPacket(ip,port)&&q.udp.write((const uint8_t*)out,bytes)==bytes&&q.udp.endPacket()){q.accepted++;if(!d)q.command.issue(nonce,now,up);}
  }
  void run(){load();lanproto::Sample s{};for(;;){Job j{};if(xQueueReceive(jobs,&j,0)==pdPASS){apply(j);memset(&j,0,sizeof j);}xQueuePeek(samples,&s,0);uint32_t now=millis();Info info[2]{};for(unsigned d=0;d<2;d++){service(d,s,now);auto& q=peers[d];info[d].configured=q.configured;info[d].bound=q.bound;for(int i=0;i<4;i++)info[d].ip[i]=q.ip[i];info[d].accepted=q.accepted;info[d].rejected=q.rejected;}xQueueOverwrite(infos,&info);vTaskDelay(pdMS_TO_TICKS(25));}}
 public:
