@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <Wire.h>
+#include <esp_log.h>
 #include <time.h>
 #include <drivers/SHT31Driver.h>
 #include <drivers/DS18B20Driver.h>
@@ -21,19 +22,47 @@ class Site {
  uint8_t plan=0,pending=0;unsigned desired=0;
  bool startSent=false,limitsSet=false,sim=false,sdEnabled=true,fanOK=false;
  uint32_t lastStart=0,lastLog=0;
+ // Commissioning fallback for the single plenum SHT: two legal addresses and
+ // the two orientations of its dedicated pins. Lock only after a CRC-valid sample.
+ uint8_t shtCandidate=0;bool shtWire=false,shtLocked=false,shtReported=false;
+ uint32_t shtAttempt=0;
  float minT=0,minRH=0,soc1=0,soc2=0,solar1=0,solar2=0,soc=NAN,solar=NAN,load=NAN;
  static float value(const suelo::Reading& r){return r.fresh(10000)?r.value:NAN;}
  static bool eligible(suphealth::Production p){return p==suphealth::Production::READY||p==suphealth::Production::ON||p==suphealth::Production::STANDBY;}
  static const char* state(const suphealth::Monitor& h,int ch){return !h.fresh(ch,millis())?"UNKNOWN":suphealth::productionName(h.t[ch].production);}
  bool duty(unsigned d){fanOK=fan.manualDuty(d);if(!fanOK){pinMode(FAN_PIN,OUTPUT);digitalWrite(FAN_PIN,LOW);}return fanOK;}
+ void beginPlenum(){
+  if(shtWire)Wire.end();
+  const int sda=shtCandidate<2?SHT_SDA:SHT_SCL,scl=shtCandidate<2?SHT_SCL:SHT_SDA;
+  const uint8_t addr=0x44+(shtCandidate&1);
+  shtWire=Wire.begin(sda,scl,100000);Wire.setTimeOut(50);
+  if(shtWire)plenum.begin(Wire,addr);
+  shtAttempt=millis();
+ }
+ void servicePlenum(){
+  if(shtWire)plenum.update();
+  const bool valid=plenum.temperature.fresh(10000)&&plenum.humidity.fresh(10000);
+  if(valid){
+   if(!shtLocked){shtLocked=true;Serial.printf("SHT31 detected SDA=%d SCL=%d address=0x%02X\n",shtCandidate<2?SHT_SDA:SHT_SCL,shtCandidate<2?SHT_SCL:SHT_SDA,0x44+(shtCandidate&1));}
+   else if(!shtReported)Serial.println("SHT31 recovered");
+   shtReported=true;return;
+  }
+  if(shtLocked){if(shtReported){Serial.println("SHT31 unavailable; retrying configured sensor");shtReported=false;}return;}
+  if(uint32_t(millis()-shtAttempt)<2500)return;
+  shtCandidate=(shtCandidate+1)%4;
+  if(shtCandidate==0&&!shtReported){Serial.println("SHT31 unavailable: neither address responded with valid readings on either pin orientation; retrying");shtReported=true;}
+  beginPlenum();
+ }
 public:
  void begin(){
   fan.begin(FAN_PIN);duty(0);
-  Wire.begin(SHT_SDA,SHT_SCL);Wire.setTimeOut(50);plenum.begin(Wire,0x44);
+  // ESP-IDF emits repeated per-transaction errors even with Arduino debug disabled.
+  // Preserve explicit sensor health and recovery messages instead.
+  esp_log_level_set("i2c.master",ESP_LOG_NONE);beginPlenum();
   registry.load("SUP1");earth.begin(EARTH_PIN,suelo::Bus::JFAN,registry);
   sd.begin(SD_CS,SD_CLK,SD_MOSI,SD_MISO);lastLog=millis()-55000;
  }
- void sensors(){plenum.update();earth.update();}
+ void sensors(){servicePlenum();earth.update();}
  void fields(char* out,size_t cap,const suphealth::Monitor& h)const{
   snprintf(out,cap,"plenum_c=%.2f plenum_rh=%.2f earth_in_c=%.2f earth60_c=%.2f earth120_c=%.2f pressure_pa=NA fan_duty=%u fan_ok=%d sd_enabled=%d sd_ok=%d sd_ok_count=%lu sd_errors=%lu power_source=%s soc=%.1f solar_w=%.1f load_w=%.1f schedule=%d limits=%d desired=%u selected=%u pending=%u awg1=%s awg2=%s",
     value(plenum.temperature),value(plenum.humidity),value(earth.readings[3]),value(earth.readings[4]),value(earth.readings[5]),fanOK?fan.duty():0,fanOK,sdEnabled,sd.health.valid,(unsigned long)sd.health.ok,(unsigned long)sd.health.fail,sim?"SIM":"NONE",soc,solar,load,mode,limitsSet,desired,unsigned(plan),unsigned(pending),state(h,0),state(h,1));
