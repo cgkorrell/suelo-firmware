@@ -172,7 +172,8 @@ jobs:
           for suffix in bootloader.bin partitions.bin merged.bin; do
             cp "build/AWG1/AWG1.ino.$suffix" "build/AWG2/AWG2.ino.$suffix"
           done
-          cp build/AWG1/toolchain.txt build/AWG2/toolchain.txt
+          cp build/AWG1/compile.log build/AWG1/toolchain.txt build/AWG2/
+          python3 tools/firmware_size.py build/AWG2 AWG2 | tee build/AWG2/size-report.md
           cmp build/AWG1/AWG1.ino.bin build/AWG2/AWG2.ino.bin
           python3 tools/make_ota_manifest.py AWG2 build/AWG2
           python3 tools/release_provenance.py create AWG2 build/AWG2
