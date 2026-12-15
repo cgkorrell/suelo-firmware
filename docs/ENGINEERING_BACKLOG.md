@@ -16,7 +16,7 @@ Current priorities for the revised architecture; supersedes the HMI1 build 10001
 
 ## AWG source review / pending decisions
 
-- Both old sketches call BenchAWG with different identity, PWM and SD default. New board pinouts supplied by the user differ only in the shown DS18B20 data pin (GPIO25 vs GPIO4); confirm actual common wiring before choosing. Exhaust SHT is currently addressed at 0x45; verify actual address.
+- Both old sketches call BenchAWG with different identity, PWM and SD default. Final AWG rev2 drawing supplied Dec 14 confirms DS18B20 GPIO25, SHT SDA17/SCL16, HX711 DT14/SCK13, SD CS22/MOSI23/MISO19/CLK18, ZAFRO ESP TX32/RX35 and EN reset. Exhaust SHT address not shown; verify 0x44/0x45 during initialization. Both boards assembled and individually tested; integrated common firmware still pending.
 - Preserve old NVS keys (ds_, hx_, wifi_, sheet_, awglan_, awgmqtt_, ota_ plus awcfg1/tempofs1 structures); do not erase flash or silently reinterpret calibration. Remove obsolete config fields from active behavior while preserving old binary layout or explicitly migrate.
 - AutoAWGPolicy currently gates release on RH, selects fan from intake temperature, and requires intake validity. BenchAWG also checks intake/earth in OTA boot validation, MQTT diagnostics, LAN and Sheets; remove all active dependencies. Preserve existing reset-health OK/BUSY meaning when exposing coarse scheduling state.
 - Current auto-on assumes native equipment powered/armed and fresh sensors; simple start must coordinate these existing commands rather than merely alias auto on. Current MQTT completion denotes dispatch, not actual acceptance.
@@ -43,3 +43,5 @@ Current priorities for the revised architecture; supersedes the HMI1 build 10001
 - User confirmed HMI1 20201 already running and display mounted upside down; landscape rotation 1 -> 3 (180 degrees). Diagnostics report actual rotation. Use a separate orientation-specific touch calibration key; old calibration and Wi-Fi/MQTT/LAN settings remain intact. Run `touch cal` once after installing; verify screen and touch. No telemetry/protocol changes or hardware validation yet. SUP1 fan standalone test accepted by user; no repeat bench fan test needed at this stage.
 
 - 20301 first CI attempt failed before compilation in all matrix jobs: HMI publication test hardcoded 20201/0.2.2. Match declared version header, consistent with existing SUP/AWG publication tests; retain cross-target/hash tests. Add persistent USB `rotation 1` / `rotation 3` (reboot applies), `rotation status`; use old rotation-1 touch calibration and distinct rotation-3 key. Default 3. Reuse 20301 because failed attempt produced no artifacts. No hardware validation yet.
+
+- HMI1 20301 bench observation: user confirms rotated display and touchscreen work after `touch cal`. Continue local network integration. No field validation.
