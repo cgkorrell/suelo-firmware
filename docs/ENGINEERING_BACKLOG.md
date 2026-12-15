@@ -41,3 +41,5 @@ Current priorities for the revised architecture; supersedes the HMI1 build 10001
 
 ## HMI1 20301 mounting correction
 - User confirmed HMI1 20201 already running and display mounted upside down; landscape rotation 1 -> 3 (180 degrees). Diagnostics report actual rotation. Use a separate orientation-specific touch calibration key; old calibration and Wi-Fi/MQTT/LAN settings remain intact. Run `touch cal` once after installing; verify screen and touch. No telemetry/protocol changes or hardware validation yet. SUP1 fan standalone test accepted by user; no repeat bench fan test needed at this stage.
+
+- 20301 first CI attempt failed before compilation in all matrix jobs: HMI publication test hardcoded 20201/0.2.2. Match declared version header, consistent with existing SUP/AWG publication tests; retain cross-target/hash tests. Add persistent USB `rotation 1` / `rotation 3` (reboot applies), `rotation status`; use old rotation-1 touch calibration and distinct rotation-3 key. Default 3. Reuse 20301 because failed attempt produced no artifacts. No hardware validation yet.

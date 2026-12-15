@@ -7,8 +7,7 @@ constexpr int BL=27, TP_CS=33, TP_IRQ=36, LED_R=22, LED_G=16, LED_B=17;
 constexpr int SD_CS=5, SD_SCK=18, SD_MISO=19, SD_MOSI=23, EXT_CS=21;
 constexpr int AUDIO_EN=4, I2C_SDA=32, I2C_SCL=25;
 constexpr int WIDTH=320, HEIGHT=480, ROTATION=3;
-// Calibration is specific to the mounted landscape orientation.
-constexpr char TOUCH_CAL_KEY[]="cal_r3";
+// Default landscape orientation for the current mounting; USB setting can override.
 class Display : public lgfx::LGFX_Device {
   lgfx::Bus_SPI bus;
   lgfx::Panel_ST7796 panelInstance;
