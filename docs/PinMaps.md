@@ -45,7 +45,7 @@ Supersedes all earlier SUP1 pin proposals and the r1 relay pin map. Do not flash
 | SD CS / MOSI / CLK / MISO | 22 / 23 / 18 / 19 |
 
 - Fan driver: existing two-transistor circuit and AC Infinity fan, tested; stops when ESP32 loses power. Operational default OFF; useful range OFF or 50–100%. Reuse working PWM polarity, not the temporary sketch's full-speed end state.
-- DS18B20: 2.2 kΩ pull-up. Detected ROMs `28-AC-FC-D2-00-00-00-BE`, `28-A2-B7-1A-00-00-00-11`, `28-46-8B-1A-00-00-00-41`. Physical role assignments not yet specified. Intermittent disappearance/CRC errors; retain existing recovery and investigate during integration.
+- DS18B20: 2.2 kΩ pull-up. Detected ROMs `28-AC-FC-D2-00-00-00-BE`, `28-A2-B7-1A-00-00-00-11`, `28-46-8B-1A-00-00-00-41`. Physical role assignments not yet specified. Three probes spliced in parallel along 150 ft CAT5 (user confirmed Dec 14). Intermittent readings; 80201 isolates unavailable probes and earth120 returned 14.81 C. Gradient monitoring optional; defer bus improvements to field work.
 - SHT31: SDA GPIO17, SCL GPIO16, address 0x44; verified in integrated 80101 by CRC-valid 15.45 C / 63.82% RH. Earlier SCL/SDA order was incorrect. Retry initialization if absent.
 - Relays: active HIGH; NC feedback LOW resting, HIGH actuated, 10 kΩ pull-ups to 3.3 V. Twenty alternating 500 ms actuations and all 22 feedback checks passed. Actual NO-to-EN resets and physical AWG channel mapping still to be verified. Retain existing bounded reset pulse.
 - SD: 3.3 V reader, 32 GB SDHC, 10 kΩ MISO pull-up to 3.3 V, SPI 4 MHz. Initialization and two exact read/write tests passed; repaired CLK connection. Reuse existing logging, no temporary SD diagnostics.
