@@ -1,3 +1,6 @@
+## 0.9.9 — SUP1 earth sensor fault isolation
+- Keep broadcast conversion for a clean powered bus and existing JTMP AWG behavior. On JFAN only, a mixed/unclean scan now permits individual nonblocking conversion of externally powered probes; unsupported-power probes remain invalid. Preserve CRC, range, role uniqueness and conversion-complete checks.
+
 ## 0.9.8 — SUP1(r2) integration candidate
 - SUP1 uses explicit one-shot OTA requests, sharing the existing TLS memory lease with MQTT. HMI polling unchanged.
 - Expose SDCardDriver end() to release card resources after SUP1 logging. No new storage service.

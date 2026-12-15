@@ -614,10 +614,12 @@ void setup() {
   if(esp_timer_create(&args,&pulseTimer)!=ESP_OK) hardwareOK=false;
   Serial.begin(115200);
   for(int i=0;i<2;i++) { pinMode(int(FB[i]),INPUT_PULLUP); rawClosed[i]=stableClosed[i]=feedbackActive(i); rawAt[i]=millis(); }
-  if(prefs.begin("sup1",true)) {
+  // Create the namespace on a blank ESP; initialize only an absent policy, never overwrite a malformed one.
+  if(prefs.begin("sup1",false)) {
     if(prefs.getBytesLength("cfg")==sizeof(cfg)) prefs.getBytes("cfg",&cfg,sizeof(cfg));
-    size_t n=prefs.getBytesLength("policy");
-    if(n && (n!=sizeof(policy) || prefs.getBytes("policy",&policy,sizeof(policy))!=sizeof(policy))) storageOK=false;
+    if(prefs.isKey("policy")){
+      if(prefs.getBytesLength("policy")!=sizeof(policy) || prefs.getBytes("policy",&policy,sizeof(policy))!=sizeof(policy)) storageOK=false;
+    } else if(prefs.putBytes("policy",&policy,sizeof(policy))!=sizeof(policy)) storageOK=false;
     prefs.end();
   } else { storageOK=false; }
   policy.reason[sizeof(policy.reason)-1]=0;

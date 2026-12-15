@@ -1,3 +1,3 @@
 #pragma once
-constexpr char VERSION[]="0.8.1";
-constexpr unsigned BUILD=80101;
+constexpr char VERSION[]="0.8.2";
+constexpr unsigned BUILD=80201;
