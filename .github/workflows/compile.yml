@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [AWG1, AWG2, PMON, SUP1, HMI1]
+        app: [AWG1, PMON, SUP1, HMI1]
 
     steps:
       - uses: actions/checkout@v4
@@ -162,3 +162,24 @@ jobs:
         with:
           name: bench-${{ matrix.app }}
           path: build/${{ matrix.app }}
+
+      # AWG2 is the same compiled image, with a device-specific OTA manifest/provenance.
+      - name: Prepare identical AWG2 artifact
+        if: matrix.app == 'AWG1'
+        run: |
+          mkdir -p build/AWG2
+          cp build/AWG1/AWG1.ino.bin build/AWG2/AWG2.ino.bin
+          for suffix in bootloader.bin partitions.bin merged.bin; do
+            cp "build/AWG1/AWG1.ino.$suffix" "build/AWG2/AWG2.ino.$suffix"
+          done
+          cp build/AWG1/toolchain.txt build/AWG2/toolchain.txt
+          cmp build/AWG1/AWG1.ino.bin build/AWG2/AWG2.ino.bin
+          python3 tools/make_ota_manifest.py AWG2 build/AWG2
+          python3 tools/release_provenance.py create AWG2 build/AWG2
+
+      - name: Save identical AWG2 firmware
+        if: matrix.app == 'AWG1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-AWG2
+          path: build/AWG2
