@@ -16,7 +16,6 @@
 #include "../drivers/SHT31Driver.h"
 #include "../drivers/DS18B20Driver.h"
 #include "../drivers/HX711Driver.h"
-#include "../drivers/FanDriver.h"
 #include "../drivers/ZAFRODriver.h"
 #include "../config/SystemConfig.h"
 #include "../services/ConnectivityService.h"
@@ -31,18 +30,16 @@
 #include "RecoveryInhibit.h"
 #include "SerialCommandBuffer.h"
 namespace suelo {
-struct AWGPins {int sda,scl,jtmp,jfan,hxDat,hxClk,fan,tip,sdCs,sdClk,sdMosi,sdMiso,zafTx,zafRx;};
+struct AWGPins {int sda,scl,jtmp,hxDat,hxClk,sdCs,sdClk,sdMosi,sdMiso,zafTx,zafRx;};
 // Supervised autonomous control; always boots in manual mode.
 class BenchAWG {
 public:
   void begin(const AWGPins& p,const char* id,const char* version=OTAConfig::VERSION,uint32_t build=OTAConfig::BUILD,bool enableLan=false,bool defaultSdOn=true){
     firmwareVersion=version;firmwareBuild=build;
     wirePins=p;snprintf(diagDevice,sizeof diagDevice,"%s",id);
-    fan.begin(p.fan);
     if(!registry.load(id))Serial.println("Registry persistence unavailable");
     wireRetry=millis()-2000;
     tmp.begin(p.jtmp,Bus::JTMP,registry);
-    if(p.jfan>=0)earth.begin(p.jfan,Bus::JFAN,registry);
     hx.begin(p.hxDat,p.hxClk,id);
     zaf.begin(p.zafTx,p.zafRx);
     if(!network.begin(id))Serial.println("Connectivity initialization failed");
@@ -57,8 +54,8 @@ public:
     if(enableLan){mqtt=new(std::nothrow) AwgMqttService;if(mqtt&&!mqtt->begin(id,firmwareVersion,firmwareBuild,network)){delete mqtt;mqtt=nullptr;}if(!mqtt)Serial.println("AWG MQTT unavailable; control unaffected");}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     Serial.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.0 | SUPERVISED BENCH QUALIFICATION\n",id,firmwareVersion,(unsigned long)firmwareBuild);
-    Serial.println("ZAF heartbeat automatic; state-changing commands DISARMED. No automatic power-on command.");
+    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.1 | INTEGRATION CANDIDATE\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    Serial.println("ZAF heartbeat automatic; no production request at boot. Native protection retained.");
     Serial.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
   }
@@ -71,6 +68,7 @@ public:
     commands();
     if(zaf.pairPending())return;
     serviceMqttCommand();
+    if(lan){auto r=lan->take();if(r==lanproto::Request::START)requestStart();else if(r==lanproto::Request::STOP)requestStop();}
     if(zaf.pairPending())return;
     serviceOta();serviceBootHealth();serviceEvent();serviceOtaRequest();
     zaf.update(); if(zaf.pairPending())return;
@@ -81,9 +79,8 @@ public:
     if(wireReady){if(!outletAddress&&millis()-shtRetry>=2000){shtRetry=millis();for(uint8_t a:{uint8_t(0x44),uint8_t(0x45)}){Wire.beginTransmission(a);if(Wire.endTransmission()==0){outletAddress=a;outlet.begin(Wire,a);Serial.printf("EXHAUST SHT address=0x%02X\n",a);break;}}}if(outletAddress)outlet.update();}
     zaf.update();if(zaf.pairPending())return;
     tmp.update();zaf.update();if(zaf.pairPending())return;
-    if(wirePins.jfan>=0)earth.update();
-    hx.update(standbyIdle());fan.update();zaf.update();if(zaf.pairPending())return;
-    serviceAWG();zaf.update();if(zaf.pairPending())return;
+    hx.update(calibrationAllowed());zaf.update();if(zaf.pairPending())return;
+    serviceProduction();serviceAWG();trackOperating();zaf.update();if(zaf.pairPending())return;
     publishLan();publishMqtt();
     if(!maintenance&&!bootPending&&sheets.samplingEnabled()&&millis()-lastCloud>=60000){lastCloud=millis();cloudSample(false);}
     if(diagPeriodic&&!diagStep&&millis()-lastDiag>=300000)diagStep=1;
@@ -94,11 +91,11 @@ private:
   const char* firmwareVersion=OTAConfig::VERSION;uint32_t firmwareBuild=OTAConfig::BUILD;
   AwgLanService* lan=nullptr;uint32_t lastLan=0;
   AwgMqttService* mqtt=nullptr;uint32_t lastMqtt=0;
-  AWGPins wirePins{};bool wireReady=false,telemetry=false,fanArmed=false;
+  AWGPins wirePins{};bool wireReady=false,telemetry=false;
   uint32_t wireRetry=0,shtRetry=0,lastPrint=0,lastDiag=0;uint8_t outletAddress=0;
   char diagDevice[12]{};uint8_t diagStep=0;bool diagPeriodic=false;
-  SensorRegistry registry;SHT31Driver outlet;DS18B20Driver tmp,earth;
-  HX711Driver hx;FanDriver fan;ZAFRODriver zaf;ConnectivityService network;GoogleSheetsService sheets;OtaPollService ota; OtaInstaller installer;
+  SensorRegistry registry;SHT31Driver outlet;DS18B20Driver tmp;
+  HX711Driver hx;ZAFRODriver zaf;ConnectivityService network;GoogleSheetsService sheets;OtaPollService ota; OtaInstaller installer;
   SdService sd; bool sdBootEnabled=false;
   bool installerReady=false,maintenance=false,requested=false,wasOn=false,wasSheets=false,failedMaintenance=false;
   uint32_t maintenanceStart=0; OtaManifest updateCandidate{}; char otaNs[16]{};
@@ -116,20 +113,20 @@ private:
   AutoAWGPolicy control;
   TemperatureOffsets temperatureOffsets;
   void restoreTemperatureOffsets(){Preferences p;if(p.begin(otaNs,true)){TemperatureOffsets v;if(p.getBytesLength("tempofs1")==sizeof v&&p.getBytes("tempofs1",&v,sizeof v)==sizeof v&&v.valid())temperatureOffsets=v;p.end();}}
-  void printTemperatureOffsets(){for(unsigned i=0;i<TemperatureOffsets::COUNT;++i)Serial.printf("TEMP_OFFSET %s %+.3f C\n",TemperatureOffsets::name(i),temperatureOffsets.values[i]);}
+  void printTemperatureOffsets(){for(unsigned i:{unsigned(TemperatureOffsets::EVAP),unsigned(TemperatureOffsets::HOT),unsigned(TemperatureOffsets::OUTLET)})Serial.printf("TEMP_OFFSET %s %+.3f C\n",TemperatureOffsets::name(i),temperatureOffsets.values[i]);}
   float corrected(const Reading& r,unsigned channel)const{return temperatureOffsets.apply(channel,r.value);}
   void sensorCommand(const char* c){
     if(!strcmp(c,"offsets")){printTemperatureOffsets();return;}
     auto z=zaf.getStatus();
     if(control.owned()||maintenance||bootPending||failedMaintenance||autoEnablePending||!recovery.ready()||!z.valid||!z.powerKnown||z.relayReported||zaf.isBusy()||(z.powerOn&&!z.inhibited)){Serial.println("Sensor configuration rejected: MANUAL, confirmed compressor off/inhibited required");return;}
     if(!strcmp(c,"save")){Preferences p;bool ok=false;if(p.begin(otaNs,false)){ok=p.putBytes("tempofs1",&temperatureOffsets,sizeof temperatureOffsets)==sizeof temperatureOffsets;p.end();}Serial.println(ok?"Temperature offsets saved":"Temperature offset save failed");return;}
-    if(!strncmp(c,"offset ",7)){char role[32],v[32],extra;if(sscanf(c+7,"%31s %31s %c",role,v,&extra)!=2){Serial.println("sensor offset ROLE VALUE");return;}char* end;float value=strtof(v,&end);int i=TemperatureOffsets::channel(role);if(i<0||end==v||*end||!temperatureOffsets.set(unsigned(i),value)){Serial.println("Sensor offset rejected: known role, finite -5..+5 C required");return;}printTemperatureOffsets();return;}
+    if(!strncmp(c,"offset ",7)){char role[32],v[32],extra;if(sscanf(c+7,"%31s %31s %c",role,v,&extra)!=2){Serial.println("sensor offset ROLE VALUE");return;}char* end;float value=strtof(v,&end);int i=TemperatureOffsets::channel(role);if((i!=TemperatureOffsets::EVAP&&i!=TemperatureOffsets::HOT&&i!=TemperatureOffsets::OUTLET)||end==v||*end||!temperatureOffsets.set(unsigned(i),value)){Serial.println("Sensor offset rejected: known role, finite -5..+5 C required");return;}printTemperatureOffsets();return;}
     Serial.println("sensor offset ROLE VALUE | sensor offsets | sensor save");
   }
   RecoveryInhibit recovery;
   bool recoveryArmed=false, nativeStatusSeen=false;
   void serviceRecovery(){
-    if(maintenance||autoEnablePending)return;
+    if(maintenance||autoEnablePending||startPowerPending||stopPending)return;
     auto st=zaf.getStatus();bool valid=st.valid&&st.powerKnown;
     if(valid)nativeStatusSeen=true;
     recovery.observeLoss(valid);
@@ -149,7 +146,7 @@ private:
   AutoAWGPolicy::State lastControlState=AutoAWGPolicy::MANUAL;
   uint8_t lastSensorMask=0,lastSensorFaultMask=0;
   bool controlActionError=false,faultFanAttempted=false,faultRearmAttempted=false;
-  AutoAWGPolicy::Action pendingControlAction=AutoAWGPolicy::NOTHING;int pendingControlFan=-1;uint32_t lastPwmAttempt=0; AutoAWGPolicy::Action lastFailedAction=AutoAWGPolicy::NOTHING;bool pwmAttempted=false;
+  AutoAWGPolicy::Action pendingControlAction=AutoAWGPolicy::NOTHING;int pendingControlFan=-1;AutoAWGPolicy::Action lastFailedAction=AutoAWGPolicy::NOTHING;
   void restoreAWGConfig(){Preferences p;if(p.begin(otaNs,true)){AutoAWGConfig c;if(p.getBytesLength("awcfg1")==sizeof c&&p.getBytes("awcfg1",&c,sizeof c)==sizeof c&&c.valid())control.cfg=c;p.end();}}
   AutoAWGPolicy::Input controlInput(){auto z=zaf.getStatus();AutoAWGPolicy::Input i{};i.valid=z.valid&&z.powerKnown;i.power=z.powerOn;i.relay=z.relayReported;i.inhibited=z.inhibited;i.permission=z.permission;i.lockout=z.lockout;i.armed=zaf.isArmed();i.busy=zaf.isBusy();i.mode=z.mode;i.fan=z.fanSpeed;
     i.evap=corrected(tmp.readings[0],TemperatureOffsets::EVAP);i.hot=corrected(tmp.readings[1],TemperatureOffsets::HOT);
@@ -164,8 +161,8 @@ private:
   AutoAWGPolicy::Drain lastDrain=AutoAWGPolicy::NO_DRAIN;
   bool lastDrainConfirmed=false;
   bool autoEnablePending=false,autoEnableCancelled=false;uint32_t autoEnableAt=0;
-  bool enableAutoNow(){if(!control.begin(millis(),controlInput()))return false;controlActionError=false;lastSensorMask=0;lastSensorFaultMask=0;lastFailedAction=AutoAWGPolicy::NOTHING;faultFanAttempted=false;faultRearmAttempted=false;pwmAttempted=false;pendingControlAction=AutoAWGPolicy::NOTHING;Serial.println("AUTO ENABLED; compressor off dwell starts now");return true;}
-  void serviceAutoEnable(){if(!autoEnablePending)return;auto i=controlInput();if(!i.valid||!i.power||zaf.txMuted()||millis()-autoEnableAt>=15000||(!i.busy&&(!i.inhibited||i.relay))){autoEnablePending=false;control.trip(AutoAWGPolicy::INHIBIT_TIMEOUT,millis());control.muted=true;zaf.muteForFault();Serial.println("AUTO ENABLE FAILED: inhibition unconfirmed; verify physical shutdown");return;}if(i.busy)return;autoEnablePending=false;if(autoEnableCancelled){Serial.println("AUTO activation cancelled; compressor inhibited");return;}if(!enableAutoNow()){Serial.println("AUTO ENABLE FAILED: compressor inhibited; check sensors and status");}}
+  bool enableAutoNow(){if(!control.begin(millis(),controlInput()))return false;controlActionError=false;lastSensorMask=0;lastSensorFaultMask=0;lastFailedAction=AutoAWGPolicy::NOTHING;faultFanAttempted=false;faultRearmAttempted=false;pendingControlAction=AutoAWGPolicy::NOTHING;Serial.println("AUTO ENABLED; compressor off dwell starts now");return true;}
+  void serviceAutoEnable(){if(!autoEnablePending)return;auto i=controlInput();if(!i.valid||!i.power||zaf.txMuted()||millis()-autoEnableAt>=15000||(!i.busy&&(!i.inhibited||i.relay))){autoEnablePending=false;control.trip(AutoAWGPolicy::INHIBIT_TIMEOUT,millis());control.muted=true;zaf.muteForFault();Serial.println("AUTO ENABLE FAILED: inhibition unconfirmed; verify physical shutdown");return;}if(i.busy)return;autoEnablePending=false;if(autoEnableCancelled){Serial.println("AUTO activation cancelled; compressor inhibited");return;}if(!enableAutoNow()){control.trip(AutoAWGPolicy::SENSOR,millis());Serial.println("AUTO ENABLE FAILED: compressor inhibited; check sensors and status");}}
   void serviceAWG(){if(maintenance||bootPending||failedMaintenance)return;serviceAutoEnable();
     if(control.owned()){
       auto i=controlInput();uint32_t now=millis();
@@ -258,7 +255,7 @@ private:
     if(healthy){bootPending=false;finishEvent(1,0);if(eventStorageFault||!saveOta(2)){failedMaintenance=true;saveOta(3);finishEvent(3,-232);Serial.println("OTA_BOOT_FAIL journal");return;}Serial.println("OTA_EVENT OTA_BOOT_PASS");}
     else if(millis()-bootStart>=OTAConfig::BOOT_HEALTH_MS){bootPending=false;failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(3,-231);Serial.println("OTA_EVENT OTA_BOOT_FAIL diagnostics; compressor not released");}}
   // Explicit update request: check once, then recheck safe standby before installing.
-  bool otaUpdateAllowed(){return !control.owned()&&!autoEnablePending&&installerReady&&installer.state()==OtaInstaller::IDLE&&!maintenance&&!bootPending&&!failedMaintenance&&!eventStorageFault&&!(event.token&&sheets.configured())&&!hx.busy()&&safeOta();}
+  bool otaUpdateAllowed(){return !startPowerPending&&!stopPending&&!control.owned()&&!autoEnablePending&&installerReady&&installer.state()==OtaInstaller::IDLE&&!maintenance&&!bootPending&&!failedMaintenance&&!eventStorageFault&&!(event.token&&sheets.configured())&&!hx.busy()&&safeOta();}
   void requestOta(bool install){
     if(otaRequestPending||ota.oncePending()){Serial.println("OTA request already pending");return;}
     if(maintenance||bootPending||!network.connected()||!network.clockSynced()||(install&&!otaUpdateAllowed())){otaResult="REJECTED";Serial.println("OTA rejected: need network/clock and, for update, confirmed compressor-off manual state");return;}
@@ -292,7 +289,6 @@ private:
     if(!event.token||event.targetBuild!=journal.build){if(!beginEvent(0,journal.build))eventStorageFault=true;}
     bool installed=journal.build==firmwareBuild;
     Serial.printf("OTA_EVENT %s target_build=%lu; compressor control remains disarmed\n",installed?"OTA_BOOTED":"OTA_INTERRUPTED",(unsigned long)journal.build);
-    if(installed&&journal.fanActive&&journal.duty<=100){fanArmed=fan.manualDuty(journal.duty);Serial.printf("OTA fan restore=%d\n",fanArmed);}
     if(journal.sheetsOn&&sheets.enable())lastCloud=millis()-60000;
     failedMaintenance=!installed; // interrupted update requires explicit acknowledgement
     if(installed){bootPending=true;bootStart=millis();}
@@ -301,13 +297,13 @@ private:
   bool safeOta(){auto st=zaf.getStatus();return st.valid&&st.powerKnown&&!st.relayReported&&!zaf.isBusy()&&(!st.powerOn||st.inhibited);}
   void failOta(const char* why){installer.permit(false);maintenance=false;sheets.resume();failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(2,installer.lastError()?installer.lastError():-230);otaResult="INSTALL_FAILED";if(wasSheets)sheets.enable();Serial.printf("OTA_EVENT OTA_FAILED %s; compressor not released\n",why);}
   void startOta(){
-    if(control.owned()||autoEnablePending){Serial.println("OTA rejected: auto off and confirmed inhibit first");return;}
+    if(startPowerPending||stopPending||control.owned()||autoEnablePending){Serial.println("OTA rejected: auto off and confirmed inhibit first");return;}
     auto st=zaf.getStatus();if(sd.busy()){Serial.println("OTA rejected: SD job active");return;}if(!installerReady||maintenance||bootPending||failedMaintenance||eventStorageFault||(event.token&&sheets.configured())||hx.busy()||installer.state()!=OtaInstaller::IDLE||!st.valid||!st.powerKnown||zaf.isBusy()||!ota.newer(updateCandidate)){Serial.println("OTA rejected: need fresh newer manifest, idle ZAF/HX, known power, no fault/boot latch or pending event");return;}
     if(!sheets.quiesce()){Serial.println("OTA deferred: telemetry commit or cloud transaction active; retry after queue drains");return;}
     installer.permit(false);wasOn=st.powerOn;wasSheets=sheets.enabled();maintenance=true;requested=false;inhibitRequested=false;maintenanceStart=millis();sheets.disable();
-    journal={0x4f544101,updateCandidate.build,uint8_t(fan.active()),uint8_t(fan.duty()),uint8_t(wasSheets),0};
+    journal={0x4f544101,updateCandidate.build,0,0,uint8_t(wasSheets),0};
     if(!beginEvent(firmwareBuild,updateCandidate.build)){eventStorageFault=true;failOta("event journal unavailable");return;}
-    Serial.println("OTA_EVENT OTA_MAINTENANCE_BEGIN; fan settings unchanged");
+    Serial.println("OTA_EVENT OTA_MAINTENANCE_BEGIN; native protection retained");
   }
   void serviceOta(){
     if(!maintenance)return;
@@ -336,26 +332,113 @@ private:
   }
   bool inhibitRequested=false;
   void otaStatus(){auto r=esp_ota_get_running_partition();auto n=esp_ota_get_next_update_partition(nullptr);Serial.printf("OTA slots running=%s next=%s\n",r?r->label:"?",n?n->label:"?");ota.printStatus();installer.status();Serial.printf("SYSTEM_STATE=%s journal_phase=%u target_build=%lu ota_result=%s event_pending=%d event_storage_fault=%d\n",systemName(),journal.phase,(unsigned long)journal.build,otaResult,event.token!=0,eventStorageFault);}
+  // Site requests are explicit; no supervisor lease or compressor grant.
+  bool startPowerPending=false,stopPending=false,stopInhibitIssued=false,stopPowerIssued=false;
+  uint32_t startPowerAt=0,stopAt=0,operatingSeconds=0,operatingRemainder=0,operatingAt=0;
+  bool operatingLast=false,operatingSeen=false;
+  void trackOperating(){
+    auto z=zaf.getStatus();uint32_t now=millis();bool on=z.valid&&z.powerKnown&&z.relayReported;
+    if(operatingSeen&&operatingLast&&on){uint32_t dt=now-operatingAt;if(dt<6000){operatingRemainder+=dt;operatingSeconds+=operatingRemainder/1000;operatingRemainder%=1000;}}
+    operatingAt=now;operatingLast=on;operatingSeen=true;
+  }
+  bool productionBlocked()const{return maintenance||bootPending||failedMaintenance||otaRequestPending||zaf.txMuted();}
+  lanproto::Production productionState(){
+    using P=lanproto::Production;
+    auto i=controlInput();
+    if(productionBlocked()||control.state==AutoAWGPolicy::FAULT||!i.valid||!recovery.ready())return P::UNAVAILABLE;
+    if(startPowerPending||autoEnablePending||stopPending||control.state==AutoAWGPolicy::WAIT||control.state==AutoAWGPolicy::STARTING||control.state==AutoAWGPolicy::STOPPING)return P::STANDBY;
+    if(control.state==AutoAWGPolicy::RUN||control.state==AutoAWGPolicy::DEFROST||i.relay)return P::ON;
+    if(!i.sensors||i.hot>=control.cfg.hotC||!control.cfg.valid()||hx.busy()||i.busy)return P::UNAVAILABLE;
+    return P::READY;
+  }
+  bool beginInhibition(){
+    auto i=controlInput();
+    if(i.inhibited&&!i.relay&&!i.busy){if(enableAutoNow())return true;control.trip(AutoAWGPolicy::SENSOR,millis());return false;}
+    if(!zaf.prioritizeInhibit()){control.trip(AutoAWGPolicy::INHIBIT_TIMEOUT,millis());return false;}
+    autoEnableCancelled=false;autoEnablePending=true;autoEnableAt=millis();return true;
+  }
+  bool requestStart(){
+    if(productionBlocked()||stopPending||control.state==AutoAWGPolicy::FAULT||control.state==AutoAWGPolicy::STOPPING){Serial.println("START unavailable");return false;}
+    if(startPowerPending||autoEnablePending||control.productionRequested()){Serial.println("START already requested");return true;}
+    auto i=controlInput();
+    if(!recovery.ready()||!i.valid||i.busy||hx.busy()||!i.sensors||i.hot>=control.cfg.hotC||!control.cfg.valid()||(i.power&&i.fan<0)){Serial.println("START unavailable: native status or local sensor qualification");return false;}
+    if(!i.armed&&!zaf.arm()){Serial.println("START unavailable: native arm rejected");return false;}
+    if(i.power){bool ok=beginInhibition();Serial.println(ok?"START accepted; local compressor dwell applies":"START rejected; inspect native status");return ok;}
+    // Native protocol accepts inhibit only after ON. Factory protection remains active.
+    if(!zaf.setPower(true)){Serial.println("START unavailable: native power request rejected");return false;}
+    startPowerPending=true;startPowerAt=millis();Serial.println("START accepted; waiting for native power and inhibition");return true;
+  }
+  bool requestStop(){
+    if(maintenance||bootPending||zaf.txMuted()){Serial.println("STOP unavailable; verify equipment or isolate");return false;}
+    if(stopPending){Serial.println("STOP already requested");return true;}
+    auto i=controlInput();
+    if(!i.valid){Serial.println("STOP unavailable: native status unknown");return false;}
+    if(!i.power&&!i.busy&&!startPowerPending&&!autoEnablePending&&!control.owned()){Serial.println("STOP already in standby");return true;}
+    stopPending=true;stopAt=millis();stopInhibitIssued=stopPowerIssued=false;
+    if(autoEnablePending)autoEnableCancelled=true;
+    if(control.owned())control.stop(millis());
+    Serial.println("STOP accepted; inhibit then native standby");return true;
+  }
+  void serviceProduction(){
+    if(maintenance||bootPending||failedMaintenance)return;
+    auto i=controlInput();uint32_t now=millis();
+    if(startPowerPending){
+      if(!i.valid||zaf.txMuted()||now-startPowerAt>=15000||(!i.busy&&!i.power)){
+        startPowerPending=false;control.trip(!i.valid?AutoAWGPolicy::LINK:AutoAWGPolicy::START_TIMEOUT,now);Serial.println("START failed; native state not confirmed");
+      }else if(i.power){
+        startPowerPending=false;
+        if(!stopPending){if(!beginInhibition())Serial.println("START inhibition failed");}
+      }else return;
+    }
+    if(!stopPending||autoEnablePending)return;
+    if(!i.valid||zaf.txMuted()||now-stopAt>=45000){stopPending=false;control.trip(!i.valid?AutoAWGPolicy::LINK:AutoAWGPolicy::INHIBIT_TIMEOUT,now);Serial.println("STOP unconfirmed; verify physical shutdown");return;}
+    if(control.owned()){
+      if(control.state==AutoAWGPolicy::FAULT){if(!control.leaveFault(i,now)){return;}}
+      else{control.stop(now);return;}
+    }
+    if(!i.power&&!i.relay&&!i.busy){stopPending=false;zaf.disarm();Serial.println("STOP confirmed: native standby");return;}
+    if(stopPowerIssued){if(!i.busy){stopPending=false;control.trip(AutoAWGPolicy::POWER,now);Serial.println("STOP native standby unconfirmed");}return;}
+    if(i.power&&(!i.inhibited||i.relay)){
+      if(!stopInhibitIssued){stopInhibitIssued=zaf.prioritizeInhibit();if(!stopInhibitIssued){stopPending=false;control.trip(AutoAWGPolicy::INHIBIT_TIMEOUT,now);}}
+      else if(!i.busy){stopPending=false;control.trip(AutoAWGPolicy::INHIBIT_TIMEOUT,now);}
+      return;
+    }
+    if(i.busy)return;
+    if((i.armed||zaf.arm())&&zaf.requestStandby())stopPowerIssued=true;
+    else{stopPending=false;control.trip(AutoAWGPolicy::POWER,now);}
+  }
+  bool calibrationAllowed(){return !startPowerPending&&!stopPending&&!control.owned()&&!autoEnablePending&&!maintenance&&!bootPending&&standbyIdle();}
+  bool requestReboot(bool isolated=false){
+    if(startPowerPending||stopPending||control.owned()||autoEnablePending||maintenance||bootPending||otaRequestPending||hx.busy()||sd.busy()||!(isolated?benchProvisionAllowed():safeOta())){Serial.println("REBOOT rejected: confirmed safe manual equipment state and idle storage required");return false;}
+    if(!sheets.quiesce()){Serial.println("REBOOT deferred: storage/cloud active; retry");return false;}
+    if(!(isolated?benchProvisionAllowed():safeOta())){sheets.resume();Serial.println("REBOOT rejected: safe state changed");return false;}
+    Serial.println("REBOOT accepted");ESP.restart();return true;
+  }
   bool standbyIdle(){auto s=zaf.getStatus();return s.valid&&s.powerKnown&&!s.powerOn&&!s.relayReported&&!zaf.isBusy();}
   // Explicit local bench provisioning only; never infer physical isolation from stale status.
-  bool benchProvisionAllowed(){auto st=zaf.getStatus();return !nativeStatusSeen&&!st.valid&&recovery.state==RecoveryInhibit::WAIT_STATUS&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!hx.busy()&&!zaf.isArmed()&&!zaf.isBusy()&&!zaf.txMuted()&&!fan.active()&&!fanArmed;}
+  bool benchProvisionAllowed(){auto st=zaf.getStatus();return !startPowerPending&&!stopPending&&!nativeStatusSeen&&!st.valid&&recovery.state==RecoveryInhibit::WAIT_STATUS&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!hx.busy()&&!zaf.isArmed()&&!zaf.isBusy()&&!zaf.txMuted();}
   void serviceMqttCommand(){
     if(!mqtt)return;
     mqtt->suspend(maintenance||bootPending);
     AwgMqttService::Request r{};
     if(mqtt->take(r,maintenance||bootPending)){
       // Same dispatcher and all existing recovery/ownership/actuator guards.
-      command(awgmqtt::name(r.cmd));mqtt->finish(r,true);
+      bool accepted=true;
+      if(r.cmd==awgmqtt::START)accepted=requestStart();
+      else if(r.cmd==awgmqtt::STOP)accepted=requestStop();
+      else if(r.cmd==awgmqtt::REBOOT||r.cmd==awgmqtt::RESET)accepted=requestReboot();
+      else command(awgmqtt::name(r.cmd));
+      mqtt->finish(r,accepted);
     }
   }
   void publishMqtt(){
     if(!mqtt||!mqtt->active()||millis()-lastMqtt<500)return;
     lastMqtt=millis();AwgMqttService::Snapshot s{};s.at=lastMqtt;s.valid=true;s.blocked=maintenance||bootPending;
     auto z=zaf.getStatus();auto i=controlInput();bool known=z.valid&&z.powerKnown;
-    snprintf(s.text,sizeof s.text,"DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.0 uptime_ms=%lu system=%s auto=%s fault=%s recovery=%s equipment_known=%d power=%d relay=%d inhibited=%d lockout=%d armed=%d busy=%d tx_muted=%d fan=%d mode=%d status_age_ms=%lu auto_pending=%d sensor_bad_mask=%u inlet_c=%.2f rh=%.2f evap_c=%.2f hot_c=%.2f heap=%lu min_heap=%lu largest_internal=%lu max_loop_us=%lu ota_state=%u ota_candidate=%lu ota_http=%d ota_result=%s",
+    snprintf(s.text,sizeof s.text,"DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.1 uptime_ms=%lu system=%s auto=%s fault=%s recovery=%s equipment_known=%d power=%d relay=%d inhibited=%d lockout=%d armed=%d busy=%d tx_muted=%d fan=%d mode=%d status_age_ms=%lu auto_pending=%d sensor_bad_mask=%u production=%s operating_s=%lu outlet_c=%.2f outlet_rh=%.2f evap_c=%.2f hot_c=%.2f heap=%lu min_heap=%lu largest_internal=%lu max_loop_us=%lu ota_state=%u ota_candidate=%lu ota_http=%d ota_result=%s",
       diagDevice,firmwareVersion,(unsigned long)firmwareBuild,(unsigned long)lastMqtt,systemName(),AutoAWGPolicy::name(control.state),AutoAWGPolicy::reason(control.fault),RecoveryInhibit::name(recovery.state),
-      int(known),known?int(z.powerOn):-1,known?int(z.relayReported):-1,known?int(z.inhibited):-1,known?int(z.lockout):-1,int(zaf.isArmed()),int(zaf.isBusy()),int(zaf.txMuted()),known?int(z.fanSpeed):-1,known?int(z.mode):-1,(unsigned long)z.ageMs,int(autoEnablePending),unsigned(i.sensorBadMask),
-      double(NAN),double(NAN),(i.sensorBadMask&4)?NAN:i.evap,(i.sensorBadMask&8)?NAN:i.hot,(unsigned long)ESP.getFreeHeap(),(unsigned long)ESP.getMinFreeHeap(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)maxLoop,unsigned(ota.stateCode()),(unsigned long)ota.candidateBuild(),ota.lastHttp(),otaResult);
+      int(known),known?int(z.powerOn):-1,known?int(z.relayReported):-1,known?int(z.inhibited):-1,known?int(z.lockout):-1,int(zaf.isArmed()),int(zaf.isBusy()),int(zaf.txMuted()),known?int(z.fanSpeed):-1,known?int(z.mode):-1,(unsigned long)z.ageMs,int(autoEnablePending),unsigned(i.sensorBadMask),lanproto::productionName(productionState()),(unsigned long)operatingSeconds,
+      outlet.temperature.fresh(6000)?corrected(outlet.temperature,TemperatureOffsets::OUTLET):NAN,outlet.humidity.fresh(6000)?outlet.humidity.value:NAN,(i.sensorBadMask&4)?NAN:i.evap,(i.sensorBadMask&8)?NAN:i.hot,(unsigned long)ESP.getFreeHeap(),(unsigned long)ESP.getMinFreeHeap(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)maxLoop,unsigned(ota.stateCode()),(unsigned long)ota.candidateBuild(),ota.lastHttp(),otaResult);
     mqtt->publish(s);
   }
   void mqttCommand(const char* c){
@@ -375,12 +458,13 @@ private:
     auto z=zaf.getStatus();
     s.equipmentKnown=z.valid&&z.powerKnown;
     s.fault=failedMaintenance||recovery.state==RecoveryInhibit::FAILED||control.state==AutoAWGPolicy::FAULT||zaf.txMuted();
-    s.standby=standbyIdle()&&recovery.ready()&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!hx.busy()&&!zaf.isArmed()&&!fan.active();
+    s.production=productionState();s.operatingSeconds=operatingSeconds;
+    s.standby=!startPowerPending&&!stopPending&&standbyIdle()&&recovery.ready()&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!hx.busy()&&!zaf.isArmed();
     if(hx.calibrated()&&hx.grams.fresh(6000)){float g=hx.grams.value;if(isfinite(g)&&g>=-1000000&&g<=1000000)s.hxGrams=int32_t(lroundf(g));}
     auto temp=[&](const Reading& r,unsigned ch)->int32_t {if(!r.fresh(6000))return lanproto::MISSING;float v=corrected(r,ch);return isfinite(v)&&v>=-100&&v<=150?int32_t(lroundf(v*10)):lanproto::MISSING;};
     s.outlet10=temp(outlet.temperature,TemperatureOffsets::OUTLET);
     if(outlet.humidity.fresh(6000)&&isfinite(outlet.humidity.value)&&outlet.humidity.value>=0&&outlet.humidity.value<=100)s.outletRh10=int32_t(lroundf(outlet.humidity.value*10));
-    s.evap10=temp(tmp.readings[0],TemperatureOffsets::EVAP);s.comp10=temp(tmp.readings[1],TemperatureOffsets::HOT);s.earth10=temp(tmp.readings[2],TemperatureOffsets::EARTH);
+    s.evap10=temp(tmp.readings[0],TemperatureOffsets::EVAP);s.comp10=temp(tmp.readings[1],TemperatureOffsets::HOT);
     s.rssi=network.signalDbm();
     if(!z.valid||!z.powerKnown)s.standby=false;
     lan->publish(s);
@@ -388,7 +472,7 @@ private:
   void lanCommand(unsigned d,const char* c,bool bench=false){
     if(!lan){Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN unavailable\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);return;}
     if(!strcmp(c,"status")){lan->status();return;}
-    bool safe=standbyIdle()&&recovery.ready()&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!hx.busy()&&!zaf.isArmed()&&!fan.active();
+    bool safe=standbyIdle()&&recovery.ready()&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!hx.busy()&&!zaf.isArmed();
     bool ok=false;if(bench?benchProvisionAllowed():safe){if(!strcmp(c,"clear"))ok=lan->clear(d);else if(!strncmp(c,"peer ",5)){char ip[16],key[65],extra;if(sscanf(c+5,"%15s %64s %c",ip,key,&extra)==2)ok=lan->configure(d,ip,key);memset(key,0,sizeof key);}}
     Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN_CONFIG %s\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,ok?"QUEUED; wait for SAVED":"REJECTED; standby or explicit isolated bench provisioning and valid syntax required");
   }
@@ -397,13 +481,11 @@ private:
     auto put=[&](int i,const Reading& r){if(r.fresh(6000))s.values[i]=r.value;};
     auto putTemp=[&](int i,const Reading& r,unsigned channel){if(r.fresh(6000))s.values[i]=corrected(r,channel);};
     putTemp(2,outlet.temperature,TemperatureOffsets::OUTLET);put(3,outlet.humidity);
-    if(isfinite(s.values[0])&&s.values[1]>0&&s.values[1]<=100){float t=s.values[0],g=logf(s.values[1]/100.f)+17.62f*t/(243.12f+t);s.values[4]=243.12f*g/(17.62f-g);}
-    for(int i=0;i<3;++i)putTemp(5+i,tmp.readings[i],unsigned(i));
-    if(wirePins.jfan>=0)for(int i=3;i<6;++i)put(5+i,earth.readings[i]);
+    for(int i=0;i<2;++i)putTemp(5+i,tmp.readings[i],unsigned(i));
     if(hx.health.valid&&millis()-hx.health.lastGood<=3000)s.values[11]=hx.raw;
     if(hx.calibrated())put(12,hx.grams);
     auto z=zaf.getStatus();if(z.valid){if(z.powerKnown)s.values[13]=z.powerOn;s.values[14]=z.relayReported;s.values[15]=z.inhibited;s.values[16]=z.lockout;s.values[17]=z.permission;if(z.fanSpeed>=0)s.values[18]=z.fanSpeed;s.values[19]=z.ageMs;}
-    if(fan.available()&&fan.active())s.values[20]=fan.duty();s.values[21]=ESP.getFreeHeap();s.values[22]=ESP.getMinFreeHeap();
+    s.values[21]=ESP.getFreeHeap();s.values[22]=ESP.getMinFreeHeap();
     return sheets.enqueue(s,test);
   }
   void memoryStatus(){
@@ -425,10 +507,6 @@ private:
     if(hx.health.valid&&millis()-hx.health.lastGood<=3000)Serial.printf("HX_RAW: %ld\n",hx.raw);else Serial.println("HX_RAW: UNAVAILABLE");
     if(hx.calibrated())printReading("HX_GRAMS",hx.grams);else Serial.println("HX_GRAMS: UNCALIBRATED");
     Serial.printf("HX_JOB: %s\n",hx.busy()?"BUSY":"IDLE");
-    if(!fan.available())Serial.println("PWM_FAN: DISABLED");
-    else if(fan.active())Serial.printf("PWM_FAN: GPIO duty=%u%% (not measured speed)\n",fan.duty());
-    else Serial.println("PWM_FAN: RELEASED (physical fan state unconfirmed)");
-    Serial.println("TIPPING BUCKET: DISABLED");
   }
   void report(){Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);sensorReport();printAWGControl();sd.status(sdBootEnabled);
     zaf.printStatus();
@@ -436,11 +514,11 @@ private:
   }
   void serviceDiag(){
     switch(diagStep++){
-      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.0 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: Serial.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.1 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus();hx.printStatus();break;
       case 9: printAWGControl();break;
-      case 4: Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu SD_PINS cs=%d clk=%d mosi=%d miso=%d tip=%d\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,wirePins.sdCs,wirePins.sdClk,wirePins.sdMosi,wirePins.sdMiso,wirePins.tip);sd.status(sdBootEnabled);break;
+      case 4: Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu SD_PINS cs=%d clk=%d mosi=%d miso=%d\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,wirePins.sdCs,wirePins.sdClk,wirePins.sdMosi,wirePins.sdMiso);sd.status(sdBootEnabled);break;
       case 5: sheets.printStatus();break;
       case 6: network.printWifi();network.printTime();break;
       case 7: otaStatus();break;
@@ -451,7 +529,8 @@ private:
   }
   void help(){Serial.println(
     "Commands (newline): help, status, diag [on/off], log quiet/normal/debug, inventory, telemetry on/off | telemetry interval SECONDS\n"
-    "start (powered, armed and safe native status required) | auto on/off/status/config/limits/save | auto set KEY VALUE\n"
+    "start | stop | reboot | reset | bench reboot (physically isolated only)\n"
+    "auto on/off/status/config/limits/save | auto set KEY VALUE\n"
     "sensor offset ROLE VALUE | sensor offsets | sensor save\n"
     "auto fan low/med/high/reset | auto drain [on/off] | auto defrost\n"
     "bind ROLE ROM, unbind ROLE, tare, cal GRAMS\n"
@@ -470,10 +549,8 @@ private:
     "zaf comp inhibit | release\n"
     "zaf fan low | med | high | cycle\n"
     "zaf mode dry | basement | living | continuous | cycle\n"
-    "fan arm | fan 0..100 | fan release (AWG1 raw GPIO duty, held)\n"
-    "stop (AUTO: inhibit then manual, fans retained; MANUAL: request ZAFRO standby; NOT emergency stop)\n"
     "Light and direct Auto Humidity commands intentionally omitted.");}
-  static int parseRole(const char* n){for(int i=0;i<6;i++)if(!strcmp(n,roleName(Role(i))))return i;return -1;}
+  static int parseRole(const char* n){for(int i=0;i<2;i++)if(!strcmp(n,roleName(Role(i))))return i;return -1;}
   static bool parseROM(const char* s,uint8_t* rom){if(strlen(s)!=23)return false;for(int i=0;i<8;i++){unsigned v;char c[3]={s[i*3],s[i*3+1],0};if(!isxdigit((unsigned char)c[0])||!isxdigit((unsigned char)c[1])||(i<7&&s[i*3+2]!='-')||sscanf(c,"%x",&v)!=1)return false;rom[i]=v;}return true;}
   void accepted(bool ok){Serial.println(ok?"REQUEST ACCEPTED; verify status/ACK":"REJECTED: check arming, fresh status, power and pending command");}
   void zafCommand(const char* c){
@@ -503,10 +580,14 @@ private:
     if((maintenance||bootPending)&&strcmp(line,"ota status")&&strcmp(line,"memory")&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"serial stats")&&strcmp(line,"telemetry off")&&strcmp(line,"sd status")&&strcmp(line,"diag")){Serial.println("OTA maintenance: command locked; physical disconnect if needed");return;}
     if(failedMaintenance&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){Serial.println("OTA failure latch; inspect and acknowledge first");return;}
     if(!recovery.ready()&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){Serial.println("Recovery inhibition not confirmed; inspect diag before enabling compressor");return;}
-    if(autoEnablePending&&(!strcmp(line,"auto off")||!strcmp(line,"stop"))){autoEnableCancelled=true;Serial.println("AUTO activation cancellation requested; inhibition will complete");return;}
+    if(autoEnablePending&&!strcmp(line,"auto off")){autoEnableCancelled=true;Serial.println("AUTO activation cancellation requested; inhibition will complete");return;}
+    if(!strcmp(line,"start")){requestStart();return;}
+    if(!strcmp(line,"stop")){requestStop();return;}
+    if(!strcmp(line,"reboot")||!strcmp(line,"reset")||!strcmp(line,"bench reboot")){requestReboot(!strcmp(line,"bench reboot"));return;}
+    if(startPowerPending||stopPending){bool readOnly=!strcmp(line,"diag")||!strcmp(line,"status")||!strcmp(line,"version")||!strcmp(line,"auto status")||!strcmp(line,"zaf status")||!strcmp(line,"memory")||!strcmp(line,"ota status");if(!readOnly){Serial.println("Production transition pending; stop remains available");return;}}
     if(autoEnablePending){bool readOnly=!strcmp(line,"diag")||!strcmp(line,"diag on")||!strcmp(line,"diag off")||!strcmp(line,"auto status")||!strcmp(line,"zaf status")||!strcmp(line,"zaf stats")||!strcmp(line,"memory")||!strcmp(line,"ota status");if(!readOnly){Serial.println("Activation operation in progress; use physical disconnect if needed");return;}}
     // Exclusive supervisor ownership of actuator commands and sensor configuration.
-    if(control.owned()&&((!strncmp(line,"zaf ",4)&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"zaf raw on")&&strcmp(line,"zaf raw off"))||!strncmp(line,"fan ",4)||!strncmp(line,"bind ",5)||!strncmp(line,"unbind ",7)||!strcmp(line,"tare")||!strcmp(line,"hx tare")||!strncmp(line,"cal ",4)||!strcmp(line,"hx clear"))){Serial.println("AUTO owns actuators and sensor configuration; auto off first");return;}
+    if(control.owned()&&((!strncmp(line,"zaf ",4)&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"zaf raw on")&&strcmp(line,"zaf raw off"))||!strncmp(line,"bind ",5)||!strncmp(line,"unbind ",7)||!strcmp(line,"tare")||!strcmp(line,"hx tare")||!strncmp(line,"cal ",4)||!strcmp(line,"hx clear"))){Serial.println("AUTO owns actuators and sensor configuration; auto off first");return;}
     if(!strncmp(line,"mqtt ",5))mqttCommand(line+5);
     else if(!strcmp(line,"bench wifi save"))Serial.println(benchProvisionAllowed()&&network.saveCredentials()?"WiFi saved; reset to apply":"Bench WiFi save rejected");
     else if(!strncmp(line,"bench lan ",10))lanCommand(1,line+10,true);
@@ -554,30 +635,15 @@ private:
     else if(!strcmp(line,"wifi reconnect"))Serial.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime();
     else if(!strcmp(line,"time sync"))Serial.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.0 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.1 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
-    else if(!strcmp(line,"start")){awgCommand("on");}
-    else if(!strcmp(line,"stop")&&control.owned()){control.stop(millis());Serial.println("AUTO stop requested: inhibit compressor; fans retained");}
-    else if(!strcmp(line,"stop")){accepted(zaf.requestStandby());Serial.println("Verify standby and relay OFF; PWM unchanged. Use physical disconnect if required.");}
-    else if(!strcmp(line,"fan arm")){fanArmed=fan.available();Serial.println(fanArmed?"PWM ARMED: verify polarity and airflow; raw duty only":"PWM unavailable");}
-    else if(!strcmp(line,"fan release")){
-      auto st=zaf.getStatus();
-      if(!st.valid||!st.powerKnown||st.powerOn)Serial.println("Release rejected: confirm ZAFRO standby first");
-      else{fan.release();fanArmed=false;Serial.println("PWM released; actual fan state unconfirmed");}
-    }
-    else if(!strncmp(line,"fan ",4)){
-      char* end;long pct=strtol(line+4,&end,10);
-      if(end==line+4||*end||pct<0||pct>100||!fanArmed)Serial.println("Rejected: fan arm first; raw duty 0..100");
-      else if(fan.manualDuty((unsigned)pct))Serial.printf("GPIO PWM duty=%ld%%; held until changed/released/reset\n",pct);
-      else Serial.println("PWM request failed");
-    }
     else if(!strcmp(line,"inventory")){Serial.println("JTMP:");tmp.printInventory(Serial);}
-    else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))Serial.println(standbyIdle()&&hx.tare()?"Tare started":"Rejected: confirmed standby and idle HX required");
-    else if(!strncmp(line,"cal ",4)){char* end;float g=strtof(line+4,&end);Serial.println(end!=line+4&&*end==0&&standbyIdle()&&hx.calibrate(g)?"Calibration started":"Rejected");}
+    else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))Serial.println(calibrationAllowed()&&hx.tare()?"Tare started":"Rejected: confirmed standby and idle HX required");
+    else if(!strncmp(line,"cal ",4)){char* end;float g=strtof(line+4,&end);Serial.println(end!=line+4&&*end==0&&calibrationAllowed()&&hx.calibrate(g)?"Calibration started":"Rejected");}
     else if(!strncmp(line,"sd ",3))sdCommand(line+3);
     else if(!strncmp(line,"bind ",5)){
       char role[32],romText[32],extra;uint8_t rom[8];int i=-1;
-      if(sscanf(line+5,"%31s %31s %c",role,romText,&extra)==2&&(i=parseRole(role))>=0&&(i<3||wirePins.jfan>=0)&&parseROM(romText,rom)&&(i<3?tmp:earth).observed(rom)&&registry.assign(Role(i),i<3?Bus::JTMP:Bus::JFAN,rom))Serial.println("Saved; applies on next scan");else Serial.println("Rejected: verify role, ROM, bus, inventory and uniqueness");
+      if(sscanf(line+5,"%31s %31s %c",role,romText,&extra)==2&&(i=parseRole(role))>=0&&parseROM(romText,rom)&&tmp.observed(rom)&&registry.assign(Role(i),Bus::JTMP,rom))Serial.println("Saved; applies on next scan");else Serial.println("Rejected: verify role, ROM, bus, inventory and uniqueness");
     }
     else if(!strncmp(line,"unbind ",7)){int i=parseRole(line+7);Serial.println(i>=0&&registry.clear(Role(i))?"Factory aliases restored":"Rejected");}
     else Serial.printf("Unknown command; type help (length=%u, rx_bytes=%lu, invalid_bytes=%lu)\n",unsigned(strlen(line)),(unsigned long)serialInput.bytes,(unsigned long)serialInput.invalidBytes);

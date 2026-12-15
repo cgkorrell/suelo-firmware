@@ -4,9 +4,9 @@
 namespace suelo {
 // Bench commissioning defaults, not manufacturer-rated limits.
 struct AutoAWGConfig {
-  float startRH=50, stopRH=45, frostC=0, thawC=5, hotC=75;
+  float legacyStartRH=50, legacyStopRH=45, frostC=0, thawC=5, hotC=75;
   uint32_t frostMs=120000, thawMs=60000, maxDefrostMs=1800000, minOffMs=200000;
-  uint8_t externalDuty[3]={40,70,100};
+  uint8_t legacyExternalDuty[3]={40,70,100};
   // Keep the legacy NVS structure layout. Preserve the previous -20 C lower bound.
   static constexpr float minFrostC=-20, maxFrostC=5, minThawC=0, maxThawC=20, minGapC=0.5f;
   const char* error()const{

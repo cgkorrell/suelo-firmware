@@ -1,3 +1,7 @@
+## 0.10.1 — explicit AWG production requests
+- Common start/stop from USB, authenticated MQTT and SUP challenge response. Native power, inhibit, off dwell and standby remain acknowledged local operations. Coarse production and confirmed relay seconds per boot added to existing heartbeat. Safe manual reboot/reset and explicit isolated USB bench reboot.
+- Remove inactive AWG external PWM, earth and intake command paths; preserve NVS and Sheets schema placeholders. Inventory distinguishes pending conversions. No SUP/HMI behavior change required for existing links.
+
 ## 0.10.0 — common AWG rev2 commissioning
 - Remove intake demand and temperature-driven fan choice from autonomous policy. Retain local evaporator/hot sensor qualification, native compressor dwell, recovery, defrost and drain; normal internal fan HIGH with existing override.
 - One exhaust SHT on fixed rev2 I2C pins, probe 0x44/0x45; preserve missing legacy telemetry fields and NVS layout. Common identity provisioned via USB before driver initialization.

@@ -1,9 +1,10 @@
 #pragma once
-// Read-only protocol helpers shared by LAN responders. No equipment command parser.
+// Shared authenticated LAN telemetry and explicit SUP production requests.
 #include <stdint.h>
 #include <stddef.h>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <mbedtls/md.h>
 namespace suelo { namespace lanproto {
 inline bool hex(const char* s,size_t n){if(!s||strlen(s)!=n)return false;for(size_t i=0;i<n;i++)if(!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')))return false;return true;}
@@ -19,12 +20,35 @@ inline bool sign(const uint8_t* key,const char* body,char* out,size_t cap){
  if(!md||mbedtls_md_hmac(md,key,32,(const unsigned char*)body,strlen(body),raw))return false;
  encode(raw,32,tag);int n=snprintf(out,cap,"%s %s",body,tag);return n>0&&size_t(n)<cap;
 }
+// A command must match the last successfully answered challenge for this boot.
+// Exact canonical packet + constant-time HMAC comparison; no parser ambiguity.
+enum class Production : uint8_t { LEGACY, READY, ON, STANDBY, OFF, UNAVAILABLE };
+inline const char* productionName(Production p){switch(p){case Production::READY:return "READY";case Production::ON:return "ON";case Production::STANDBY:return "STANDBY";case Production::OFF:return "OFF";case Production::UNAVAILABLE:return "UNAVAILABLE";default:return "LEGACY";}}
+enum class Request : uint8_t { NONE, START, STOP };
+struct CommandChallenge {
+ char nonce[33]{};uint32_t at=0;bool available=false;
+ void clear(){available=false;nonce[0]=0;}
+ void issue(const char* n,uint32_t now){clear();if(hex(n,32)){memcpy(nonce,n,33);at=now;available=true;}}
+ Request consume(const char* packet,size_t len,const char* id,const char* boot,const uint8_t* key,uint32_t now){
+  if(!available||uint32_t(now-at)>=5000||!packet)return Request::NONE;
+  for(auto r:{Request::START,Request::STOP}){
+   char body[128],expected[200];int n=snprintf(body,sizeof body,"SUPH1 C %s %s %s %s",id,nonce,boot,r==Request::START?"start":"stop");
+   if(n<=0||size_t(n)>=sizeof body||!sign(key,body,expected,sizeof expected)||len!=strlen(expected))continue;
+   unsigned diff=0;for(size_t i=0;i<len;i++)diff|=unsigned(uint8_t(packet[i])^uint8_t(expected[i]));
+   if(!diff){clear();return r;}
+  }
+  return Request::NONE;
+ }
+};
 constexpr int32_t MISSING=INT32_MIN;
-struct Sample {uint32_t at=0;bool valid=false,standby=false,fault=false,equipmentKnown=false;int32_t temp10=MISSING,rh10=MISSING,hxGrams=MISSING,outlet10=MISSING,outletRh10=MISSING,dew10=MISSING,evap10=MISSING,comp10=MISSING,earth10=MISSING,rssi=MISSING; bool supArmed=false,supRemote=false,supWatchdog=false,supCountsValid=false; uint8_t supMask=0; uint32_t supResets[2]={},supAge[2]={UINT32_MAX,UINT32_MAX}; uint8_t supHealth[2]={0,0};};
+struct Sample {uint32_t at=0;bool valid=false,standby=false,fault=false,equipmentKnown=false;int32_t temp10=MISSING,rh10=MISSING,hxGrams=MISSING,outlet10=MISSING,outletRh10=MISSING,dew10=MISSING,evap10=MISSING,comp10=MISSING,earth10=MISSING,rssi=MISSING; bool supArmed=false,supRemote=false,supWatchdog=false,supCountsValid=false; uint8_t supMask=0; uint32_t supResets[2]={},supAge[2]={UINT32_MAX,UINT32_MAX}; uint8_t supHealth[2]={0,0};Production production=Production::LEGACY;uint32_t operatingSeconds=0;};
 inline bool fresh(const Sample& s,uint32_t now){return s.valid&&uint32_t(now-s.at)<=3000;}
 inline const char* healthState(const Sample& s,uint32_t now){return fresh(s,now)&&s.equipmentKnown&&s.standby&&!s.fault?"OK":"BUSY";}
 inline bool healthBody(char* out,size_t cap,const char* id,const char* nonce,const char* boot,uint32_t up,const Sample& s,uint32_t now){
- int n=snprintf(out,cap,"SUPH1 R %s %s %s %lu %s",id,nonce,boot,(unsigned long)up,healthState(s,now));return n>0&&size_t(n)<cap;
+ int n=snprintf(out,cap,"SUPH1 R %s %s %s %lu %s",id,nonce,boot,(unsigned long)up,healthState(s,now));
+ if(n<=0||size_t(n)>=cap)return false;
+ if(s.production!=Production::LEGACY){int x=snprintf(out+n,cap-size_t(n)," %s %lu",productionName(fresh(s,now)?s.production:Production::UNAVAILABLE),(unsigned long)s.operatingSeconds);return x>0&&size_t(x)<cap-size_t(n);}
+ return true;
 }
 inline bool hmiBody(char* out,size_t cap,const char* id,const char* nonce,const char* version,uint32_t build,uint32_t up,const Sample& s,uint32_t now){
  if(!strcmp(id,"SUP1")){

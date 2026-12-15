@@ -11,7 +11,7 @@ void setup(){
   Serial.setTxBufferSize(2048);Serial.begin(115200);
   Preferences p;if(p.begin("awg_identity",true)){identity=p.getString("device","");p.end();}
   if(identity!="AWG1"&&identity!="AWG2"){identity="";Serial.println("UNCONFIGURED: outputs inactive; enter identity AWG1 or identity AWG2, then reboot");return;}
-  app.begin({Pins::SDA,Pins::SCL,Pins::JTMP,Pins::JFAN,Pins::HX_DAT,Pins::HX_CLK,Pins::FAN,Pins::TIP,Pins::SD_CS,Pins::SD_CLK,Pins::SD_MOSI,Pins::SD_MISO,Pins::ZAF_TX,Pins::ZAF_RX},identity.c_str(),AwgVersion::VERSION,AwgVersion::BUILD,true,true);running=true;
+  app.begin({Pins::SDA,Pins::SCL,Pins::JTMP,Pins::HX_DAT,Pins::HX_CLK,Pins::SD_CS,Pins::SD_CLK,Pins::SD_MOSI,Pins::SD_MISO,Pins::ZAF_TX,Pins::ZAF_RX},identity.c_str(),AwgVersion::VERSION,AwgVersion::BUILD,true,true);running=true;
 }
 void loop(){
   if(running)app.update();

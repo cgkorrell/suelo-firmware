@@ -19,6 +19,9 @@ int main(){
   assert(p("auto on "+std::string(32,'G')).cmd==INVALID);
   assert(p(std::string("stop\0",5)+token).cmd==INVALID);
   assert(p("stop "+token).cmd==STOP);
+  assert(p("start").cmd==INVALID&&p("reboot").cmd==INVALID&&p("reset").cmd==INVALID);
+  assert(p("start "+token).cmd==START&&p("reboot "+token).cmd==REBOOT&&p("reset "+token).cmd==RESET);
+  g.issue(token.c_str(),100);assert(g.consume(p("start "+token),101));assert(!g.consume(p("reset "+token),102));g.issue(token.c_str(),100);
   assert(!g.consume(p("status"),101));
   assert(g.consume(p("zaf arm "+token),101));
   assert(!g.consume(p("zaf arm "+token),102));
