@@ -81,6 +81,15 @@ public:
   // not confirmation of physical compressor shutdown; explicit reboot to recover.
   void muteForFault(){if(pairAt||heartbeatMuted)return;disarm();heartbeatMuted=true;Serial.println("ZAF TX MUTED: link-loss fallback requested; verify physical standby");}
   bool txMuted()const{return heartbeatMuted;}
+  // Only the active AUTO recovery sequence calls this after fresh known status.
+  // If still powered and not safely inhibited, the first native goal is inhibit,
+  // ahead of the next periodic heartbeat. Never resumes after an arbitrary fault.
+  bool rearmForRecovery(){
+    if(!fresh()||(!on()&&!standby())||isBusy())return false;
+    heartbeatMuted=false;armed=true;failed=false;
+    if(on()&&(!inhibit()||relay()))wantInhibit=1;
+    return true;
+  }
   bool ready(){return armed&&fresh()&&!isBusy();}
   bool togglePower(){return ready()&&(on()||standby())&&enqueue(0x69);}
   bool cycleFanSpeed(){return ready()&&on()&&enqueue(0x67);}

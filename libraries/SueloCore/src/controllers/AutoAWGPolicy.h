@@ -39,17 +39,36 @@ struct StopPostRun {
     return now-at>=durationMs?STANDBY:WAIT;
   }
 };
+// Require distinct decoded status frames spanning a short interval. A cached
+// snapshot cannot qualify on elapsed time alone. No safety action uses this gate.
+struct NativeVerify {
+  uint8_t kind=0;
+  uint32_t firstAt=0,lastFrame=0;
+  bool confirmed=false;
+  void reset(){kind=0;confirmed=false;}
+  bool waiting(uint32_t now,uint8_t issue,uint32_t frame){
+    if(!issue){reset();return false;}
+    if(kind!=issue){kind=issue;firstAt=now;lastFrame=frame;confirmed=false;return true;}
+    if(frame!=lastFrame){lastFrame=frame;if(now-firstAt>=1000)confirmed=true;}
+    return !confirmed;
+  }
+};
 class AutoAWGPolicy {
 public:
-  enum State : uint8_t { MANUAL=0, WAIT=4, STARTING=5, RUN=6, DEFROST=7, FAULT=8, STOPPING=9 };
+  enum State : uint8_t { MANUAL=0, WAIT=4, STARTING=5, RUN=6, DEFROST=7, FAULT=8, STOPPING=9, RECOVER=10 };
   enum Fault : uint8_t { NONE, SENSOR, HOT, LINK, COMMAND, POWER, DEFROST_TIMEOUT, START_TIMEOUT, INHIBIT_TIMEOUT, FAN, MODE };
-  enum Action : uint8_t { NOTHING, INHIBIT, RELEASE, CONTINUOUS, SET_FAN, MUTE };
-  struct Input {bool valid=false,power=false,relay=false,inhibited=false,permission=false,lockout=false,armed=false,busy=false,sensors=false,hotValid=false; int fan=-1;uint8_t mode=0,sensorBadMask=0;float evap=0,hot=0;};
+  enum Action : uint8_t { NOTHING, INHIBIT, RELEASE, CONTINUOUS, SET_FAN, MUTE, REARM_NATIVE, POWER_ON };
+  struct Input {bool rxFresh=false;uint32_t frameSeq=0;bool valid=false,power=false,relay=false,inhibited=false,permission=false,lockout=false,armed=false,busy=false,sensors=false,hotValid=false; int fan=-1;uint8_t mode=0,sensorBadMask=0;float evap=0,hot=0;};
   struct Output {Action action=NOTHING;int fan=2;};
   AutoAWGConfig cfg{};
   State state=MANUAL; Fault fault=NONE;
   uint32_t entered=0,offSince=0;
   int desiredFan=2; bool muted=false;
+  NativeVerify nativeVerify;
+  uint8_t recoveryAttempts=0;
+  Fault recoveryReason=NONE;
+  static constexpr uint8_t maxRecoveryAttempts=3;
+  static constexpr uint32_t stableRunMs=900000;
   // Commissioning controls are deliberately volatile; existing NVS layout unchanged.
   bool periodicDrain=false;
   uint32_t drainIntervalMs=600000,runDrainMs=10000,thawDrainMs=60000;
@@ -70,9 +89,30 @@ public:
   uint32_t conditionMs(uint32_t now)const{return conditionActive?now-conditionAt:0;}
   bool offVerified()const{return offConfirmed;}
   uint32_t offMs(uint32_t now)const{return offConfirmed?now-offSince:0;}
-  static const char* name(State s){switch(s){case WAIT:return "AUTO_WAIT";case STARTING:return "AUTO_STARTING";case RUN:return "AUTO_RUN";case DEFROST:return "AUTO_DEFROST";case FAULT:return "AUTO_FAULT";case STOPPING:return "AUTO_STOPPING";default:return "MANUAL";}}
+  static const char* name(State s){switch(s){case WAIT:return "AUTO_WAIT";case STARTING:return "AUTO_STARTING";case RUN:return "AUTO_RUN";case DEFROST:return "AUTO_DEFROST";case FAULT:return "AUTO_FAULT";case STOPPING:return "AUTO_STOPPING";case RECOVER:return "AUTO_RECOVER";default:return "MANUAL";}}
   static const char* reason(Fault f){switch(f){case SENSOR:return "SENSOR";case HOT:return "HOT";case LINK:return "LINK";case COMMAND:return "COMMAND";case POWER:return "POWER";case DEFROST_TIMEOUT:return "DEFROST_TIMEOUT";case START_TIMEOUT:return "START_TIMEOUT";case INHIBIT_TIMEOUT:return "INHIBIT_TIMEOUT";case FAN:return "FAN";case MODE:return "MODE";default:return "NONE";}}
-  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;offSince=now;desiredFan=0;transition(WAIT,now);return true;}
+  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;recoveryAttempts=0;recoveryReason=NONE;offSince=now;desiredFan=0;transition(WAIT,now);return true;}
+  // An uninhibited native standby may energize the relay on power ON.
+  // Even an explicit initial start must first qualify a complete off interval.
+  void deferStart(uint32_t now){fault=NONE;muted=false;sensorMissing=false;recoveryAttempts=0;recoveryReason=NONE;desiredFan=0;transition(RECOVER,now);}
+  bool hotAlarm(const Input& i)const{return (i.sensors||i.hotValid)&&i.hot>=cfg.hotC;}
+  bool verifyNative(uint32_t now,const Input& i){
+    uint8_t issue=0;
+    if(productionRequested()&&state!=RECOVER&&!hotAlarm(i)){
+      if(!i.valid&&i.rxFresh)issue=1; // decoded but unknown native power
+      else if(i.valid&&!i.power)issue=2;
+      else if(i.valid&&i.power&&i.armed&&!i.busy&&i.sensors){
+        // Do not defer a needed compressor inhibit (including defrost/WAIT).
+        bool mustInhibit=(i.relay&&i.inhibited)||((state==WAIT||state==DEFROST)&&(i.relay||!i.inhibited));
+        if(!mustInhibit){
+          if((state==RUN||state==STARTING)&&i.mode!=16)issue=3;
+          else if(i.fan<0)issue=4;
+        }
+      }
+    }
+    return nativeVerify.waiting(now,issue,i.frameSeq);
+  }
+  bool verifyingNative()const{return nativeVerify.kind&&!nativeVerify.confirmed;}
   void stop(uint32_t now){if(owned()&&state!=FAULT&&state!=STOPPING)transition(STOPPING,now);}
   bool leaveFault(const Input& i,uint32_t now=0){if(state!=FAULT||muted||!i.valid||i.busy||i.relay||(i.power&&!i.inhibited))return false;transition(MANUAL,now);fault=NONE;return true;}
   bool mayRearmFaultFan(uint32_t now,const Input& i,uint32_t statusAgeMs)const{
@@ -81,10 +121,41 @@ public:
   void trip(Fault f,uint32_t now){if(state!=FAULT){fault=f;desiredFan=2;transition(FAULT,now);}}
   Output tick(uint32_t now,const Input& i){
     if(!owned())return {};
+    // A confirmed temperature limit always takes precedence over communication grace.
+    if(hotAlarm(i))trip(HOT,now);
+    if(productionRequested()&&state!=RECOVER){
+      if(state==RUN&&now-entered>=stableRunMs){recoveryAttempts=0;recoveryReason=NONE;}
+      if(verifyNative(now,i))return {};
+      if(!i.valid||!i.power){
+        Fault why=i.valid?POWER:LINK;
+        if(recoveryAttempts>=maxRecoveryAttempts)trip(why,now);
+        else{++recoveryAttempts;recoveryReason=why;desiredFan=0;transition(RECOVER,now);}
+      }
+    }
+    if(state==RECOVER){
+      // Existing link-loss fallback remains active until valid native status returns.
+      // A long failure is still a real fault; never blindly retry a power toggle.
+      if(now-entered>=cfg.minOffMs+300000){trip(!i.valid?LINK:POWER,now);}
+      else if(!i.valid){offConfirmed=false;if(!muted){muted=true;return {MUTE,2};}return {};}
+      else if(muted||!i.armed){return i.busy?Output{}:Output{REARM_NATIVE,0};}
+      else if(i.power){
+        if(i.relay||!i.inhibited){offConfirmed=false;return i.busy?Output{}:Output{INHIBIT,2};}
+        if(!i.busy&&i.sensors&&cfg.valid()&&i.fan>=0){
+          // Reuse the normal WAIT, including a fresh confirmed inhibition dwell.
+          desiredFan=0;transition(WAIT,now);
+        }
+        return {};
+      }else{
+        if(i.relay){offConfirmed=false;return {};}
+        if(!offConfirmed){offConfirmed=true;offSince=now;}
+        if(!i.busy&&i.sensors&&cfg.valid()&&i.permission&&!i.lockout&&now-offSince>=cfg.minOffMs)return {POWER_ON,0};
+        return {};
+      }
+    }
     if(!i.valid){trip(LINK,now);muted=true;return {MUTE,2};}
+    if(state==STOPPING&&!i.power&&!i.relay&&!i.busy){transition(MANUAL,now);return {};}
     if(!i.armed&&state!=FAULT)trip(COMMAND,now);
     if(!i.power&&state!=FAULT)trip(POWER,now);
-    if((i.sensors||i.hotValid)&&i.hot>=cfg.hotC)trip(HOT,now);
     // A single failed sensor conversion can coincide with relay switching.
     // Grace is bounded, clears all qualification timers, and never authorizes RELEASE.
     if(i.sensors)sensorMissing=false;
@@ -179,7 +250,7 @@ private:
   bool offConfirmed=false,conditionActive=false;
   uint32_t conditionAt=0,conditionSample=0;
   void resetCondition(){conditionActive=false;}
-  void transition(State s,uint32_t now){state=s;entered=now;drainage=NO_DRAIN;drainConfirmed=false;highTracking=false;if(s==MANUAL||s==FAULT){fanOverride=-1;}resetCondition();offConfirmed=false;conditionSample=now-10000;}
+  void transition(State s,uint32_t now){nativeVerify.reset();state=s;entered=now;drainage=NO_DRAIN;drainConfirmed=false;highTracking=false;if(s==MANUAL||s==FAULT){fanOverride=-1;}resetCondition();offConfirmed=false;conditionSample=now-10000;}
   // Qualifying samples every 10 s; reset immediately on a contrary reading or gap.
   bool condition(uint32_t now,bool qualifies,uint32_t duration){if(!qualifies){resetCondition();return false;}if(now-conditionSample<10000)return false;if(now-conditionSample>15000)resetCondition();conditionSample=now;if(!conditionActive){conditionActive=true;conditionAt=now;}return now-conditionAt>=duration;}
 };

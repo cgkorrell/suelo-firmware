@@ -4,9 +4,9 @@
 #include <cassert>
 #include <cstdio>
 using P=suelo::AutoAWGPolicy;
-P::Input safe(){P::Input i;i.valid=i.power=i.inhibited=i.armed=i.sensors=i.permission=true;i.fan=2;i.mode=16;i.evap=8;i.hot=40;return i;}
+P::Input safe(){P::Input i;i.rxFresh=true;i.valid=i.power=i.inhibited=i.armed=i.sensors=i.permission=true;i.fan=2;i.mode=16;i.evap=8;i.hot=40;return i;}
 // Simulated confirmed actuator responses; real asynchronous ACK handling is in driver.
-P::Output step(P& p,P::Input& i,uint32_t t){auto a=p.tick(t,i);switch(a.action){case P::INHIBIT:i.inhibited=true;i.relay=false;i.permission=true;break;case P::RELEASE:i.inhibited=false;i.permission=true;i.relay=true;break;case P::CONTINUOUS:i.mode=16;break;case P::SET_FAN:i.fan=a.fan;break;case P::MUTE:break;default:break;}return a;}
+P::Output step(P& p,P::Input& i,uint32_t t){auto a=p.tick(t,i);switch(a.action){case P::INHIBIT:i.inhibited=true;i.relay=false;i.permission=true;break;case P::RELEASE:i.inhibited=false;i.permission=true;i.relay=true;break;case P::CONTINUOUS:i.mode=16;break;case P::SET_FAN:i.fan=a.fan;break;case P::MUTE:i.armed=false;break;case P::REARM_NATIVE:i.armed=true;p.muted=false;if(i.power){i.inhibited=true;i.relay=false;}break;case P::POWER_ON:i.power=true;break;default:break;}return a;}
 void start(P& p,P::Input& i,uint32_t t=0){assert(p.begin(t,i));assert(step(p,i,t).action==P::SET_FAN&&i.fan==0);assert(p.state==P::WAIT);assert(step(p,i,t+199999).action!=P::RELEASE&&i.fan==0);assert(step(p,i,t+200000).action==P::SET_FAN&&i.fan==2);assert(step(p,i,t+200001).action==P::RELEASE);assert(p.state==P::STARTING);step(p,i,t+201000);assert(p.state==P::RUN);}
 int main(){
   {P p;auto i=safe();assert(p.cfg.valid());i.inhibited=false;assert(!p.begin(0,i));i.inhibited=true;i.relay=true;assert(!p.begin(0,i));i.relay=false;i.sensors=false;assert(!p.begin(0,i));}
@@ -17,7 +17,7 @@ int main(){
   {P p;auto i=safe();start(p,i);i.hot=75;assert(step(p,i,202000).action==P::INHIBIT);assert(p.state==P::FAULT&&p.fault==P::HOT);assert(!i.relay&&i.inhibited);i.hot=40;step(p,i,203000);assert(p.state==P::FAULT);assert(p.leaveFault(i));}
   {P p;auto i=safe();start(p,i);i.fan=0;i.hot=75;assert(step(p,i,202000).action==P::INHIBIT);assert(step(p,i,203000).action==P::SET_FAN);assert(i.fan==2&&i.inhibited&&!i.relay);}
   {P p;auto i=safe();start(p,i);i.sensors=false;assert(step(p,i,202000).action==P::NOTHING);assert(p.state==P::RUN);assert(step(p,i,204999).action==P::NOTHING);assert(step(p,i,205000).action==P::INHIBIT);assert(p.state==P::FAULT&&p.fault==P::SENSOR);}
-  {P p;auto i=safe();start(p,i);i.valid=false;assert(step(p,i,202000).action==P::MUTE);assert(p.muted&&p.fault==P::LINK);i.valid=true;assert(!p.leaveFault(i));}
+  {P p;auto i=safe();start(p,i);i.valid=i.rxFresh=false;assert(step(p,i,202000).action==P::MUTE);assert(p.muted&&p.state==P::RECOVER&&p.recoveryReason==P::LINK);i.valid=i.rxFresh=true;assert(step(p,i,203000).action==P::REARM_NATIVE);assert(i.inhibited&&!i.relay&&!p.muted);step(p,i,203001);assert(p.state==P::WAIT);step(p,i,203002);assert(step(p,i,403001).action!=P::RELEASE);assert(step(p,i,403002).action==P::SET_FAN);assert(step(p,i,403003).action==P::RELEASE);}
   {P p;auto i=safe();start(p,i);i.hot=75;i.armed=false;assert(p.tick(202000,i).action==P::MUTE);assert(p.state==P::FAULT&&p.muted);}
   {P p;auto i=safe();start(p,i);p.stop(202000);assert(step(p,i,202000).action==P::INHIBIT);assert(step(p,i,203000).action==P::SET_FAN&&i.fan==0);step(p,i,203001);assert(p.state==P::MANUAL&&i.inhibited&&!i.relay);}
   {P p;auto i=safe();i.fan=0;assert(p.begin(0,i));assert(step(p,i,0).action==P::NOTHING);assert(i.fan==0);}
@@ -57,5 +57,21 @@ int main(){
   {using S=suelo::StopPostRun;S s;assert(s.tick(0,true,false,0,true)==S::WAIT);assert(s.tick(20000,false,false,0,true)==S::WAIT);assert(s.tick(30000,true,false,0,true)==S::WAIT);assert(s.tick(89999,true,false,0,true)==S::WAIT);assert(s.tick(90000,true,false,0,true)==S::STANDBY);}
   {using S=suelo::StopPostRun;S s;uint32_t now=UINT32_MAX-2000;assert(s.tick(now,true,false,0,true)==S::WAIT);assert(s.tick(now+60000,true,false,0,true)==S::STANDBY);}
   {P p;auto i=safe();i.lockout=true;i.permission=false;assert(p.begin(0,i));assert(step(p,i,0).action==P::SET_FAN&&i.fan==0);assert(step(p,i,200000).action==P::NOTHING);i.lockout=false;i.permission=true;assert(step(p,i,201000).action==P::SET_FAN&&i.fan==2);assert(step(p,i,201001).action==P::RELEASE);}
+  // A cached unexpected status can never confirm by itself. A good frame cancels it.
+  {P p;auto i=safe();start(p,i);i.power=false;i.relay=false;i.frameSeq=10;assert(step(p,i,202000).action==P::NOTHING&&p.state==P::RUN);assert(step(p,i,203500).action==P::NOTHING&&p.state==P::RUN);i.power=i.relay=true;++i.frameSeq;step(p,i,203501);assert(p.state==P::RUN&&!p.verifyingNative());}
+  // A real native OFF survives the verification gate, then observes the full
+  // standby off-time before native power ON (even if inhibit was not retained).
+  {P p;auto i=safe();start(p,i);i.power=i.relay=i.inhibited=false;i.frameSeq=11;assert(step(p,i,202000).action==P::NOTHING);++i.frameSeq;assert(step(p,i,202999).action==P::NOTHING&&p.state==P::RUN);++i.frameSeq;step(p,i,203000);assert(p.state==P::RECOVER&&p.recoveryAttempts==1);assert(step(p,i,402999).action==P::NOTHING);i.permission=false;assert(step(p,i,403000).action==P::NOTHING);i.permission=true;assert(step(p,i,403001).action==P::POWER_ON);i.relay=true;assert(step(p,i,403002).action==P::INHIBIT);step(p,i,403003);assert(p.state==P::WAIT);step(p,i,403004);assert(step(p,i,603003).action!=P::RELEASE);assert(step(p,i,603004).action==P::SET_FAN);assert(step(p,i,603005).action==P::RELEASE);}
+  // Unknown power on one decoded frame, or one strange native mode/fan, is not a latch.
+  {P p;auto i=safe();start(p,i);i.valid=false;i.frameSeq=21;assert(step(p,i,202000).action==P::NOTHING&&p.state==P::RUN);i.valid=true;++i.frameSeq;step(p,i,202300);i.mode=1;++i.frameSeq;step(p,i,202500);assert(p.state==P::RUN);i.mode=16;++i.frameSeq;step(p,i,202800);i.fan=-1;++i.frameSeq;step(p,i,203000);assert(p.state==P::RUN);i.fan=2;++i.frameSeq;step(p,i,203300);assert(p.state==P::RUN);}
+  {P p;auto i=safe();start(p,i);i.power=i.relay=false;i.frameSeq=1;step(p,i,202000);i.hot=75;i.hotValid=true;step(p,i,202100);assert(p.state==P::FAULT&&p.fault==P::HOT);}
+  // STOP cancels a recovery, including before native power-on.
+  {P p;auto i=safe();i.power=i.inhibited=false;p.deferStart(0);step(p,i,0);p.stop(1000);assert(step(p,i,1000).action==P::NOTHING&&p.state==P::MANUAL);assert(step(p,i,300000).action==P::NOTHING);}
+  {P p;auto i=safe();i.power=i.inhibited=false;p.deferStart(0);step(p,i,0);assert(step(p,i,199999).action==P::NOTHING);assert(step(p,i,200000).action==P::POWER_ON);}
+  // Invalid status resets continuous confirmed standby qualification.
+  {P p;auto i=safe();i.power=i.inhibited=false;p.deferStart(0);step(p,i,0);i.valid=i.rxFresh=false;assert(step(p,i,190000).action==P::MUTE);i.valid=i.rxFresh=true;assert(step(p,i,191000).action==P::REARM_NATIVE);step(p,i,191001);assert(step(p,i,200000).action==P::NOTHING);assert(step(p,i,391001).action==P::POWER_ON);}
+  {P p;auto i=safe();start(p,i);i.valid=i.rxFresh=false;step(p,i,202000);assert(step(p,i,702000).action==P::MUTE&&p.state==P::FAULT&&p.fault==P::LINK);}
+  {P p;auto i=safe();start(p,i);p.recoveryAttempts=P::maxRecoveryAttempts;i.valid=i.rxFresh=false;assert(step(p,i,202000).action==P::MUTE&&p.state==P::FAULT);}
+  {P p;auto i=safe();start(p,i);p.recoveryAttempts=P::maxRecoveryAttempts;step(p,i,p.entered+P::stableRunMs);assert(p.recoveryAttempts==0);}
   std::puts("PASS: auto enable gating, humidity hysteresis, lockout/dwell, strict frost/time, continuity, thaw/dwell, defrost timeout, thermal/sensor/link faults, stop, fan hysteresis, mode, uptime wrap, confirmed drain dwell, periodic/forced drainage, override, preemption, transient sensor loss");
 }
