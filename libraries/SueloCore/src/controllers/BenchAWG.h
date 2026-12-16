@@ -415,7 +415,7 @@ private:
       bool wasConfirmed=postRun.confirmed;
       auto a=postRun.tick(now,i.power&&i.inhibited&&!i.relay,false,i.fan,i.fan>=0&&now-stopAt<45000);
       if(postRun.confirmed&&!wasConfirmed)Serial.printf("STOP LOW post-run started duration_s=%lu\n",(unsigned long)postRun.durationMs/1000);
-      if(a==StopPostRun::LOW){
+      if(a==StopPostRun::SET_LOW_FAN){
         if((i.armed||zaf.arm())&&zaf.setFanSpeed(0))return;
         a=StopPostRun::SKIPPED;
       }

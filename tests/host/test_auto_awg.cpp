@@ -1,3 +1,5 @@
+#define LOW 0 // Match Arduino GPIO macro; catch enum-name collisions in host tests.
+#define HIGH 1
 #include "controllers/AutoAWGPolicy.h"
 #include <cassert>
 #include <cstdio>
@@ -50,8 +52,8 @@ int main(){
   {P p;auto i=safe();start(p,i);p.periodicDrainMinC=2;i.evap=1;assert(p.requestDrain(202000,i));assert(step(p,i,202000).action==P::SET_FAN);}
   {P p;auto i=safe();p.cfg.frostC=0;p.cfg.thawC=.5;p.cfg.thawMs=120000;start(p,i);assert(p.requestDefrost(202000,i));step(p,i,202000);i.evap=.5;for(uint32_t t=203000;t<=402000;t+=1000)step(p,i,t);assert(p.drainage==P::NO_DRAIN);i.evap=.625;for(uint32_t t=403000;t<=533000&&p.drainage==P::NO_DRAIN;t+=1000)step(p,i,t);assert(p.drainage==P::THAW_DRAIN&&!i.relay);}
   // Shutdown timer begins only with confirmed inhibition and LOW, including lockout.
-  {using S=suelo::StopPostRun;S s;assert(s.tick(0,false,false,2,true)==S::WAIT);assert(s.tick(100,true,false,2,true)==S::LOW);assert(s.tick(500,true,true,2,true)==S::WAIT);assert(s.tick(1000,true,false,0,true)==S::WAIT);assert(s.confirmed&&s.elapsed(1000)==0);assert(s.tick(60999,true,false,0,true)==S::WAIT);assert(s.tick(61000,true,false,0,true)==S::STANDBY);}
-  {using S=suelo::StopPostRun;S s;assert(s.tick(0,true,false,2,true)==S::LOW);assert(s.tick(1000,true,false,2,true)==S::SKIPPED);}
+  {using S=suelo::StopPostRun;S s;assert(s.tick(0,false,false,2,true)==S::WAIT);assert(s.tick(100,true,false,2,true)==S::SET_LOW_FAN);assert(s.tick(500,true,true,2,true)==S::WAIT);assert(s.tick(1000,true,false,0,true)==S::WAIT);assert(s.confirmed&&s.elapsed(1000)==0);assert(s.tick(60999,true,false,0,true)==S::WAIT);assert(s.tick(61000,true,false,0,true)==S::STANDBY);}
+  {using S=suelo::StopPostRun;S s;assert(s.tick(0,true,false,2,true)==S::SET_LOW_FAN);assert(s.tick(1000,true,false,2,true)==S::SKIPPED);}
   {using S=suelo::StopPostRun;S s;assert(s.tick(0,true,false,0,true)==S::WAIT);assert(s.tick(20000,false,false,0,true)==S::WAIT);assert(s.tick(30000,true,false,0,true)==S::WAIT);assert(s.tick(89999,true,false,0,true)==S::WAIT);assert(s.tick(90000,true,false,0,true)==S::STANDBY);}
   {using S=suelo::StopPostRun;S s;uint32_t now=UINT32_MAX-2000;assert(s.tick(now,true,false,0,true)==S::WAIT);assert(s.tick(now+60000,true,false,0,true)==S::STANDBY);}
   {P p;auto i=safe();i.lockout=true;i.permission=false;assert(p.begin(0,i));assert(step(p,i,0).action==P::SET_FAN&&i.fan==0);assert(step(p,i,200000).action==P::NOTHING);i.lockout=false;i.permission=true;assert(step(p,i,201000).action==P::SET_FAN&&i.fan==2);assert(step(p,i,201001).action==P::RELEASE);}

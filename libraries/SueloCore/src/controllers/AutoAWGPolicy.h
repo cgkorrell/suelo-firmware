@@ -26,7 +26,7 @@ struct AutoAWGConfig {
 // Timer starts with acknowledged LOW; loss of LOW invalidates the interval.
 // A failed fan goal must not keep the equipment running indefinitely.
 struct StopPostRun {
-  enum Action : uint8_t { WAIT, LOW, STANDBY, SKIPPED };
+  enum Action : uint8_t { WAIT, SET_LOW_FAN, STANDBY, SKIPPED };
   uint32_t durationMs=60000, at=0;
   bool requested=false, confirmed=false;
   void reset(){requested=confirmed=false;at=0;}
@@ -34,7 +34,7 @@ struct StopPostRun {
   Action tick(uint32_t now,bool safe,bool busy,int fan,bool allowFan){
     if(!safe){confirmed=false;return WAIT;}
     if(busy){confirmed=false;return WAIT;}
-    if(fan!=0){if(confirmed||requested||!allowFan){confirmed=false;return SKIPPED;}requested=true;return LOW;}
+    if(fan!=0){if(confirmed||requested||!allowFan){confirmed=false;return SKIPPED;}requested=true;return SET_LOW_FAN;}
     if(!confirmed){confirmed=true;at=now;}
     return now-at>=durationMs?STANDBY:WAIT;
   }
