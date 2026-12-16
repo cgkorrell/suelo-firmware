@@ -39,17 +39,25 @@ struct StopPostRun {
     return now-at>=durationMs?STANDBY:WAIT;
   }
 };
-// Require distinct decoded status frames spanning a short interval. A cached
-// snapshot cannot qualify on elapsed time alone. No safety action uses this gate.
+// Both elapsed time and distinct observed decoded frames are required.
+// Repeated reads of a cached snapshot (or skipped sequence numbers) never add
+// votes. A normal status or a different discrepancy resets qualification.
+// Immediate protection actions do not use this gate.
 struct NativeVerify {
-  uint8_t kind=0;
+  static constexpr uint32_t verifyMs=3000;
+  static constexpr uint8_t minFrames=5;
+  uint8_t kind=0,frames=0;
   uint32_t firstAt=0,lastFrame=0;
   bool confirmed=false;
-  void reset(){kind=0;confirmed=false;}
+  void reset(){kind=frames=0;confirmed=false;}
   bool waiting(uint32_t now,uint8_t issue,uint32_t frame){
     if(!issue){reset();return false;}
-    if(kind!=issue){kind=issue;firstAt=now;lastFrame=frame;confirmed=false;return true;}
-    if(frame!=lastFrame){lastFrame=frame;if(now-firstAt>=1000)confirmed=true;}
+    if(kind!=issue){kind=issue;frames=1;firstAt=now;lastFrame=frame;confirmed=false;return true;}
+    if(frame!=lastFrame){
+      lastFrame=frame;
+      if(frames<minFrames)++frames;
+      if(frames>=minFrames&&now-firstAt>=verifyMs)confirmed=true;
+    }
     return !confirmed;
   }
 };
