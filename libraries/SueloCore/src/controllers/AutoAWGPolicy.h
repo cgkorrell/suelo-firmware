@@ -67,6 +67,7 @@ public:
   NativeVerify nativeVerify;
   uint8_t recoveryAttempts=0;
   Fault recoveryReason=NONE;
+  bool recoverDefrost=false;
   static constexpr uint8_t maxRecoveryAttempts=3;
   static constexpr uint32_t stableRunMs=900000;
   // Commissioning controls are deliberately volatile; existing NVS layout unchanged.
@@ -91,17 +92,17 @@ public:
   uint32_t offMs(uint32_t now)const{return offConfirmed?now-offSince:0;}
   static const char* name(State s){switch(s){case WAIT:return "AUTO_WAIT";case STARTING:return "AUTO_STARTING";case RUN:return "AUTO_RUN";case DEFROST:return "AUTO_DEFROST";case FAULT:return "AUTO_FAULT";case STOPPING:return "AUTO_STOPPING";case RECOVER:return "AUTO_RECOVER";default:return "MANUAL";}}
   static const char* reason(Fault f){switch(f){case SENSOR:return "SENSOR";case HOT:return "HOT";case LINK:return "LINK";case COMMAND:return "COMMAND";case POWER:return "POWER";case DEFROST_TIMEOUT:return "DEFROST_TIMEOUT";case START_TIMEOUT:return "START_TIMEOUT";case INHIBIT_TIMEOUT:return "INHIBIT_TIMEOUT";case FAN:return "FAN";case MODE:return "MODE";default:return "NONE";}}
-  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;recoveryAttempts=0;recoveryReason=NONE;offSince=now;desiredFan=0;transition(WAIT,now);return true;}
+  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;recoveryAttempts=0;recoveryReason=NONE;recoverDefrost=false;offSince=now;desiredFan=0;transition(WAIT,now);return true;}
   // An uninhibited native standby may energize the relay on power ON.
   // Even an explicit initial start must first qualify a complete off interval.
-  void deferStart(uint32_t now){fault=NONE;muted=false;sensorMissing=false;recoveryAttempts=0;recoveryReason=NONE;desiredFan=0;transition(RECOVER,now);}
+  void deferStart(uint32_t now){fault=NONE;muted=false;sensorMissing=false;recoveryAttempts=0;recoveryReason=NONE;recoverDefrost=false;desiredFan=0;transition(RECOVER,now);}
   bool hotAlarm(const Input& i)const{return (i.sensors||i.hotValid)&&i.hot>=cfg.hotC;}
   bool verifyNative(uint32_t now,const Input& i){
     uint8_t issue=0;
     if(productionRequested()&&state!=RECOVER&&!hotAlarm(i)){
       if(!i.valid&&i.rxFresh)issue=1; // decoded but unknown native power
       else if(i.valid&&!i.power)issue=2;
-      else if(i.valid&&i.power&&i.armed&&!i.busy&&i.sensors){
+      else if(i.valid&&i.power&&i.armed&&i.sensors){
         // Do not defer a needed compressor inhibit (including defrost/WAIT).
         bool mustInhibit=(i.relay&&i.inhibited)||((state==WAIT||state==DEFROST)&&(i.relay||!i.inhibited));
         if(!mustInhibit){
@@ -129,7 +130,7 @@ public:
       if(!i.valid||!i.power){
         Fault why=i.valid?POWER:LINK;
         if(recoveryAttempts>=maxRecoveryAttempts)trip(why,now);
-        else{++recoveryAttempts;recoveryReason=why;desiredFan=0;transition(RECOVER,now);}
+        else{++recoveryAttempts;recoveryReason=why;recoverDefrost=state==DEFROST;desiredFan=0;transition(RECOVER,now);}
       }
     }
     if(state==RECOVER){
@@ -141,8 +142,10 @@ public:
       else if(i.power){
         if(i.relay||!i.inhibited){offConfirmed=false;return i.busy?Output{}:Output{INHIBIT,2};}
         if(!i.busy&&i.sensors&&cfg.valid()&&i.fan>=0){
-          // Reuse the normal WAIT, including a fresh confirmed inhibition dwell.
-          desiredFan=0;transition(WAIT,now);
+          // Restart an interrupted defrost's qualification rather than bypass
+          // thaw/drain. Otherwise use the normal fresh inhibited WAIT.
+          desiredFan=recoverDefrost?2:0;
+          transition(recoverDefrost?DEFROST:WAIT,now);recoverDefrost=false;
         }
         return {};
       }else{
@@ -153,7 +156,7 @@ public:
       }
     }
     if(!i.valid){trip(LINK,now);muted=true;return {MUTE,2};}
-    if(state==STOPPING&&!i.power&&!i.relay&&!i.busy){transition(MANUAL,now);return {};}
+    if(state==STOPPING&&!i.power&&!i.relay){if(!i.busy)transition(MANUAL,now);return {};}
     if(!i.armed&&state!=FAULT)trip(COMMAND,now);
     if(!i.power&&state!=FAULT)trip(POWER,now);
     // A single failed sensor conversion can coincide with relay switching.

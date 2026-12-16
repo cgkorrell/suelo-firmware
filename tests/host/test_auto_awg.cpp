@@ -73,5 +73,11 @@ int main(){
   {P p;auto i=safe();start(p,i);i.valid=i.rxFresh=false;step(p,i,202000);assert(step(p,i,702000).action==P::MUTE&&p.state==P::FAULT&&p.fault==P::LINK);}
   {P p;auto i=safe();start(p,i);p.recoveryAttempts=P::maxRecoveryAttempts;i.valid=i.rxFresh=false;assert(step(p,i,202000).action==P::MUTE&&p.state==P::FAULT);}
   {P p;auto i=safe();start(p,i);p.recoveryAttempts=P::maxRecoveryAttempts;step(p,i,p.entered+P::stableRunMs);assert(p.recoveryAttempts==0);}
+  // Defrost interrupted by a link loss must return to thaw/drain, not release.
+  {P p;auto i=safe();start(p,i);assert(p.requestDefrost(202000,i));step(p,i,202000);i.evap=-5;i.valid=i.rxFresh=false;assert(step(p,i,203000).action==P::MUTE&&p.state==P::RECOVER);i.valid=i.rxFresh=true;step(p,i,204000);step(p,i,204001);assert(p.state==P::DEFROST);for(uint32_t t=205000;t<=405000;t+=1000)assert(step(p,i,t).action!=P::RELEASE);assert(p.state==P::DEFROST&&i.inhibited&&!i.relay);}
+  // Stop while native power-on is in flight: wait for its result, then inhibit or
+  // accept confirmed standby, rather than latching a spurious POWER fault.
+  {P p;auto i=safe();i.power=i.inhibited=false;p.deferStart(0);step(p,i,0);p.stop(1000);i.busy=true;assert(step(p,i,1000).action==P::NOTHING&&p.state==P::STOPPING);i.busy=false;assert(step(p,i,1200).action==P::NOTHING&&p.state==P::MANUAL);}
+  {P p;auto i=safe();i.power=i.inhibited=false;p.deferStart(0);step(p,i,0);p.stop(1000);i.busy=true;step(p,i,1000);i.busy=false;i.power=i.relay=true;assert(step(p,i,1200).action==P::INHIBIT);assert(step(p,i,1300).action==P::SET_FAN);step(p,i,1400);assert(p.state==P::MANUAL&&i.inhibited&&!i.relay);}
   std::puts("PASS: auto enable gating, humidity hysteresis, lockout/dwell, strict frost/time, continuity, thaw/dwell, defrost timeout, thermal/sensor/link faults, stop, fan hysteresis, mode, uptime wrap, confirmed drain dwell, periodic/forced drainage, override, preemption, transient sensor loss");
 }
