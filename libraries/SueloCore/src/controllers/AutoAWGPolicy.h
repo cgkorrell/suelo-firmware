@@ -76,6 +76,7 @@ public:
   uint8_t recoveryAttempts=0;
   Fault recoveryReason=NONE;
   bool recoverDefrost=false,acceptRunning=false;
+  bool restartPrecaution=false; // local off-time fallback after uncertain interruption
   static constexpr uint8_t maxRecoveryAttempts=3;
   static constexpr uint32_t stableRunMs=900000;
   // Commissioning controls are deliberately volatile; existing NVS layout unchanged.
@@ -100,10 +101,9 @@ public:
   uint32_t offMs(uint32_t now)const{return offConfirmed?now-offSince:0;}
   static const char* name(State s){switch(s){case WAIT:return "AUTO_WAIT";case STARTING:return "AUTO_STARTING";case RUN:return "AUTO_RUN";case DEFROST:return "AUTO_DEFROST";case FAULT:return "AUTO_FAULT";case STOPPING:return "AUTO_STOPPING";case RECOVER:return "AUTO_RECOVER";default:return "MANUAL";}}
   static const char* reason(Fault f){switch(f){case SENSOR:return "SENSOR";case HOT:return "HOT";case LINK:return "LINK";case COMMAND:return "COMMAND";case POWER:return "POWER";case DEFROST_TIMEOUT:return "DEFROST_TIMEOUT";case START_TIMEOUT:return "START_TIMEOUT";case INHIBIT_TIMEOUT:return "INHIBIT_TIMEOUT";case FAN:return "FAN";case MODE:return "MODE";default:return "NONE";}}
-  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;recoveryAttempts=0;recoveryReason=NONE;recoverDefrost=false;offSince=now;desiredFan=0;transition(WAIT,now);return true;}
-  // An uninhibited native standby may energize the relay on power ON.
-  // Even an explicit initial start must first qualify a complete off interval.
-  void deferStart(uint32_t now,bool alreadyRunning=false){fault=NONE;muted=false;sensorMissing=false;recoveryAttempts=0;recoveryReason=NONE;recoverDefrost=false;acceptRunning=alreadyRunning;desiredFan=alreadyRunning?2:0;transition(RECOVER,now);}
+  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;recoveryAttempts=0;recoveryReason=NONE;recoverDefrost=false;acceptRunning=false;restartPrecaution=false;offSince=now;desiredFan=0;transition(WAIT,now);return true;}
+  // Ordinary START trusts known native restart protection.
+  void deferStart(uint32_t now,bool alreadyRunning=false){fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;recoveryAttempts=0;recoveryReason=NONE;recoverDefrost=false;restartPrecaution=false;acceptRunning=alreadyRunning;desiredFan=alreadyRunning?2:0;transition(RECOVER,now);}
   // Accept a healthy native compressor already running on an explicit START,
   // or following our own qualified power-on. Never issue RELEASE to adopt it.
   bool healthyRunning(const Input& i)const{
@@ -111,6 +111,14 @@ public:
       (i.mode==1||i.mode==2||i.mode==4||i.mode==8||i.mode==16);
   }
   bool keepingNativeRun(const Input& i)const{return state==RECOVER&&acceptRunning&&!recoverDefrost&&healthyRunning(i);}
+  bool nativeRestartReady(uint32_t now,const Input& i){
+    if(!i.valid||i.relay||!i.permission||i.lockout)return false;
+    if(restartPrecaution){
+      if(!offConfirmed||now-offSince<cfg.minOffMs)return false;
+      restartPrecaution=false; // qualified once, not a second timer after power ON
+    }
+    return true;
+  }
   bool hotAlarm(const Input& i)const{return (i.sensors||i.hotValid)&&i.hot>=cfg.hotC;}
   bool verifyNative(uint32_t now,const Input& i){
     uint8_t issue=0;
@@ -145,14 +153,17 @@ public:
       if(!i.valid||!i.power){
         Fault why=i.valid?POWER:LINK;
         if(recoveryAttempts>=maxRecoveryAttempts)trip(why,now);
-        else{++recoveryAttempts;recoveryReason=why;recoverDefrost=state==DEFROST;acceptRunning=false;desiredFan=0;transition(RECOVER,now);}
+        else{++recoveryAttempts;recoveryReason=why;recoverDefrost=state==DEFROST;acceptRunning=false;restartPrecaution=true;desiredFan=0;transition(RECOVER,now);}
       }
     }
+    // Actual native OFF/lockout/permission-withheld proves the native timer
+    // is active. Do not duplicate its delay; otherwise retain fallback.
+    if(i.valid&&!i.relay&&i.lockout&&!i.permission)restartPrecaution=false;
     if(state==RECOVER){
       // Existing link-loss fallback remains active until valid native status returns.
       // A long failure is still a real fault; never blindly retry a power toggle.
       if(now-entered>=cfg.minOffMs+300000){trip(!i.valid?LINK:POWER,now);}
-      else if(!i.valid){offConfirmed=false;acceptRunning=false;if(!muted){muted=true;return {MUTE,2};}return {};}
+      else if(!i.valid){offConfirmed=false;acceptRunning=false;restartPrecaution=true;if(!muted){muted=true;return {MUTE,2};}return {};}
       else if(muted||!i.armed){return i.busy?Output{}:Output{REARM_NATIVE,0};}
       else if(i.power){
         if(keepingNativeRun(i)){
@@ -176,7 +187,7 @@ public:
       }else{
         if(i.relay){offConfirmed=false;return {};}
         if(!offConfirmed){offConfirmed=true;offSince=now;}
-        if(!i.busy&&i.sensors&&cfg.valid()&&i.permission&&!i.lockout&&now-offSince>=cfg.minOffMs){acceptRunning=!recoverDefrost;return {POWER_ON,0};}
+        if(!i.busy&&i.sensors&&cfg.valid()&&nativeRestartReady(now,i)){acceptRunning=!recoverDefrost;return {POWER_ON,0};}
         return {};
       }
     }
@@ -227,7 +238,7 @@ public:
       if(i.relay||!i.inhibited){resetCondition();if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {};}return i.busy?Output{}:Output{INHIBIT,2};}
       if(now-entered>=cfg.maxDefrostMs){trip(DEFROST_TIMEOUT,now);return {};}
       if(!offConfirmed){offConfirmed=true;offSince=now;}
-      if(condition(now,i.evap>cfg.thawC&&i.fan==2&&!i.busy,cfg.thawMs)&&now-offSince>=cfg.minOffMs&&!i.lockout){startDrain(THAW_DRAIN,now);desiredFan=0;return drainAction(i);}
+      if(condition(now,i.evap>cfg.thawC&&i.fan==2&&!i.busy,cfg.thawMs)&&nativeRestartReady(now,i)){startDrain(THAW_DRAIN,now);desiredFan=0;return drainAction(i);}
       return i.busy||i.lockout||i.fan==2?Output{}:Output{SET_FAN,2};
     }
     desiredFan=fanOverride>=0?fanOverride:2;
@@ -239,7 +250,7 @@ public:
     if(state==WAIT){
       if(i.relay||!i.inhibited){desiredFan=0;offConfirmed=false;if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {};}return i.busy?Output{}:Output{INHIBIT,0};}
       if(!offConfirmed){offConfirmed=true;offSince=now;}
-      bool ready=i.permission&&!i.lockout&&now-offSince>=cfg.minOffMs;
+      bool ready=nativeRestartReady(now,i);
       if(!ready)desiredFan=0;
       if(i.busy)return {};
       if(i.fan<0){trip(FAN,now);return {};}
