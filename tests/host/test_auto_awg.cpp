@@ -70,7 +70,7 @@ int main(){
    for(uint32_t t=202250;t<=203000;t+=250){++i.frameSeq;assert(step(p,i,t).action==P::NOTHING&&p.state==P::RUN);}
    ++i.frameSeq;assert(step(p,i,204999).action==P::NOTHING&&p.state==P::RUN);
    ++i.frameSeq;step(p,i,205000);assert(p.state==P::RECOVER&&p.recoveryAttempts==1);
-   assert(step(p,i,404999).action==P::NOTHING);i.permission=false;assert(step(p,i,405000).action==P::NOTHING);i.permission=true;assert(step(p,i,405001).action==P::POWER_ON);i.relay=true;assert(step(p,i,405002).action==P::INHIBIT);step(p,i,405003);assert(p.state==P::WAIT);step(p,i,405004);assert(step(p,i,605003).action!=P::RELEASE);assert(step(p,i,605004).action==P::SET_FAN);assert(step(p,i,605005).action==P::RELEASE);}
+   assert(step(p,i,404999).action==P::NOTHING);i.permission=false;assert(step(p,i,405000).action==P::NOTHING);i.permission=true;assert(step(p,i,405001).action==P::POWER_ON);i.relay=true;i.fan=0;assert(step(p,i,405002).action==P::SET_FAN&&p.state==P::RUN&&i.relay&&i.fan==2);assert(step(p,i,405003).action==P::NOTHING&&i.relay);}
   // Unknown power on one decoded frame, or one strange native mode/fan, is not a latch.
   {P p;auto i=safe();start(p,i);i.valid=false;i.frameSeq=21;assert(step(p,i,202000).action==P::NOTHING&&p.state==P::RUN);i.valid=true;++i.frameSeq;step(p,i,202300);i.mode=1;++i.frameSeq;step(p,i,202500);assert(p.state==P::RUN);i.mode=16;++i.frameSeq;step(p,i,202800);i.fan=-1;++i.frameSeq;step(p,i,203000);assert(p.state==P::RUN);i.fan=2;++i.frameSeq;step(p,i,203300);assert(p.state==P::RUN);}
   {P p;auto i=safe();start(p,i);i.power=i.relay=false;i.frameSeq=1;step(p,i,202000);i.hot=75;i.hotValid=true;step(p,i,202100);assert(p.state==P::FAULT&&p.fault==P::HOT);}
@@ -88,5 +88,16 @@ int main(){
   // accept confirmed standby, rather than latching a spurious POWER fault.
   {P p;auto i=safe();i.power=i.inhibited=false;p.deferStart(0);step(p,i,0);p.stop(1000);i.busy=true;assert(step(p,i,1000).action==P::NOTHING&&p.state==P::STOPPING);i.busy=false;assert(step(p,i,1200).action==P::NOTHING&&p.state==P::MANUAL);}
   {P p;auto i=safe();i.power=i.inhibited=false;p.deferStart(0);step(p,i,0);p.stop(1000);i.busy=true;step(p,i,1000);i.busy=false;i.power=i.relay=true;assert(step(p,i,1200).action==P::INHIBIT);assert(step(p,i,1300).action==P::SET_FAN);step(p,i,1400);assert(p.state==P::MANUAL&&i.inhibited&&!i.relay);}
+  // Explicit START adopts healthy native RUN and configures fan/mode without
+  // inhibit/release. Native mode changes are allowed to stop the compressor;
+  // if that happens the existing off-time logic applies.
+  {P p;auto i=safe();i.inhibited=false;i.relay=true;i.fan=0;p.deferStart(0,true);assert(step(p,i,0).action==P::SET_FAN&&p.state==P::RUN&&i.relay);assert(step(p,i,1).action==P::NOTHING);}
+  {P p;auto i=safe();i.inhibited=false;i.relay=true;i.mode=1;p.deferStart(0,true);assert(step(p,i,0).action==P::CONTINUOUS&&i.relay);assert(step(p,i,1).action==P::NOTHING&&p.state==P::RUN);}
+  {P p;auto i=safe();i.inhibited=false;i.relay=true;i.mode=1;p.deferStart(0,true);assert(step(p,i,0).action==P::CONTINUOUS);i.relay=false;assert(step(p,i,1).action==P::INHIBIT);step(p,i,2);assert(p.state==P::WAIT);step(p,i,3);assert(step(p,i,200002).action!=P::RELEASE);}
+  // No adoption if native starts unexpectedly before the qualified off dwell,
+  // or if required sensors/protection are not healthy.
+  {P p;auto i=safe();i.power=i.inhibited=false;p.deferStart(0);step(p,i,0);i.power=i.relay=true;assert(step(p,i,1000).action==P::INHIBIT&&p.state==P::RECOVER);}
+  {P p;auto i=safe();i.inhibited=false;i.relay=true;p.deferStart(0,true);i.hot=75;assert(step(p,i,0).action==P::INHIBIT&&p.state==P::FAULT&&p.fault==P::HOT);}
+  {P p;auto i=safe();i.inhibited=false;i.relay=true;p.deferStart(0,true);i.sensors=false;assert(step(p,i,0).action==P::INHIBIT);}
   std::puts("PASS: auto enable gating, humidity hysteresis, lockout/dwell, strict frost/time, continuity, thaw/dwell, defrost timeout, thermal/sensor/link faults, stop, fan hysteresis, mode, uptime wrap, confirmed drain dwell, periodic/forced drainage, override, preemption, transient sensor loss");
 }

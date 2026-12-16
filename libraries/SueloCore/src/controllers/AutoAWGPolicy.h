@@ -75,7 +75,7 @@ public:
   NativeVerify nativeVerify;
   uint8_t recoveryAttempts=0;
   Fault recoveryReason=NONE;
-  bool recoverDefrost=false;
+  bool recoverDefrost=false,acceptRunning=false;
   static constexpr uint8_t maxRecoveryAttempts=3;
   static constexpr uint32_t stableRunMs=900000;
   // Commissioning controls are deliberately volatile; existing NVS layout unchanged.
@@ -103,7 +103,14 @@ public:
   bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;recoveryAttempts=0;recoveryReason=NONE;recoverDefrost=false;offSince=now;desiredFan=0;transition(WAIT,now);return true;}
   // An uninhibited native standby may energize the relay on power ON.
   // Even an explicit initial start must first qualify a complete off interval.
-  void deferStart(uint32_t now){fault=NONE;muted=false;sensorMissing=false;recoveryAttempts=0;recoveryReason=NONE;recoverDefrost=false;desiredFan=0;transition(RECOVER,now);}
+  void deferStart(uint32_t now,bool alreadyRunning=false){fault=NONE;muted=false;sensorMissing=false;recoveryAttempts=0;recoveryReason=NONE;recoverDefrost=false;acceptRunning=alreadyRunning;desiredFan=alreadyRunning?2:0;transition(RECOVER,now);}
+  // Accept a healthy native compressor already running on an explicit START,
+  // or following our own qualified power-on. Never issue RELEASE to adopt it.
+  bool healthyRunning(const Input& i)const{
+    return i.valid&&i.power&&i.relay&&!i.inhibited&&i.permission&&!i.lockout&&i.armed&&i.sensors&&i.hot<cfg.hotC&&cfg.valid()&&i.fan>=0&&
+      (i.mode==1||i.mode==2||i.mode==4||i.mode==8||i.mode==16);
+  }
+  bool keepingNativeRun(const Input& i)const{return state==RECOVER&&acceptRunning&&!recoverDefrost&&healthyRunning(i);}
   bool hotAlarm(const Input& i)const{return (i.sensors||i.hotValid)&&i.hot>=cfg.hotC;}
   bool verifyNative(uint32_t now,const Input& i){
     uint8_t issue=0;
@@ -138,16 +145,26 @@ public:
       if(!i.valid||!i.power){
         Fault why=i.valid?POWER:LINK;
         if(recoveryAttempts>=maxRecoveryAttempts)trip(why,now);
-        else{++recoveryAttempts;recoveryReason=why;recoverDefrost=state==DEFROST;desiredFan=0;transition(RECOVER,now);}
+        else{++recoveryAttempts;recoveryReason=why;recoverDefrost=state==DEFROST;acceptRunning=false;desiredFan=0;transition(RECOVER,now);}
       }
     }
     if(state==RECOVER){
       // Existing link-loss fallback remains active until valid native status returns.
       // A long failure is still a real fault; never blindly retry a power toggle.
       if(now-entered>=cfg.minOffMs+300000){trip(!i.valid?LINK:POWER,now);}
-      else if(!i.valid){offConfirmed=false;if(!muted){muted=true;return {MUTE,2};}return {};}
+      else if(!i.valid){offConfirmed=false;acceptRunning=false;if(!muted){muted=true;return {MUTE,2};}return {};}
       else if(muted||!i.armed){return i.busy?Output{}:Output{REARM_NATIVE,0};}
       else if(i.power){
+        if(keepingNativeRun(i)){
+          desiredFan=2;
+          if(i.busy)return {};
+          if(i.mode!=16)return {CONTINUOUS,2};
+          acceptRunning=false;transition(RUN,now);
+          return i.fan==2?Output{}:Output{SET_FAN,2};
+        }
+        // Native stopped, unsafe, or not an authorized qualified start.
+        // Reuse normal inhibition, WAIT or interrupted DEFROST.
+        acceptRunning=false;
         if(i.relay||!i.inhibited){offConfirmed=false;return i.busy?Output{}:Output{INHIBIT,2};}
         if(!i.busy&&i.sensors&&cfg.valid()&&i.fan>=0){
           // Restart an interrupted defrost's qualification rather than bypass
@@ -159,7 +176,7 @@ public:
       }else{
         if(i.relay){offConfirmed=false;return {};}
         if(!offConfirmed){offConfirmed=true;offSince=now;}
-        if(!i.busy&&i.sensors&&cfg.valid()&&i.permission&&!i.lockout&&now-offSince>=cfg.minOffMs)return {POWER_ON,0};
+        if(!i.busy&&i.sensors&&cfg.valid()&&i.permission&&!i.lockout&&now-offSince>=cfg.minOffMs){acceptRunning=!recoverDefrost;return {POWER_ON,0};}
         return {};
       }
     }
