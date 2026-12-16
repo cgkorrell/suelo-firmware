@@ -1,3 +1,7 @@
+## 0.10.4 — normal shutdown LOW airflow
+- Start the default 60 s post-run only after native inhibit, relay OFF and LOW fan confirmed; then native standby. If fan goal fails, explicitly report incomplete post-run and request standby with inhibition retained. Existing stop timeout includes the post-run interval. `auto set stop_postrun_s 10..300` is volatile.
+- Keep LOW during ordinary AUTO WAIT and auto-off inhibition; restore production fan and mode before release, with existing 200 s dwell and native permission/lockout. LOW fan-only goal is allowed while inhibited during native lockout; connected hardware behavior needs verification. Defrost and fault protection unchanged.
+
 ## 0.10.3 — slow HX711 acquisition
 - Read at most once per second, without changing hardware RATE. Remove early-ready timing rejection; retain invalid-word, missing busy transition, repeated code and ready timeout checks, automatic recovery and NVS calibration. Eight accepted samples for tare/calibration, normally about eight seconds. Remove obsolete fast diagnostic counter.
 

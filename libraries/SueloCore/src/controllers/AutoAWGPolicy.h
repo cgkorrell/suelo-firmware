@@ -22,6 +22,23 @@ struct AutoAWGConfig {
   }
   bool valid()const{return error()==nullptr;}
 };
+// Normal shutdown airflow, used only after confirmed native inhibition.
+// Timer starts with acknowledged LOW; loss of LOW invalidates the interval.
+// A failed fan goal must not keep the equipment running indefinitely.
+struct StopPostRun {
+  enum Action : uint8_t { WAIT, LOW, STANDBY, SKIPPED };
+  uint32_t durationMs=60000, at=0;
+  bool requested=false, confirmed=false;
+  void reset(){requested=confirmed=false;at=0;}
+  uint32_t elapsed(uint32_t now)const{return confirmed?now-at:0;}
+  Action tick(uint32_t now,bool safe,bool busy,int fan,bool allowFan){
+    if(!safe){confirmed=false;return WAIT;}
+    if(busy){confirmed=false;return WAIT;}
+    if(fan!=0){if(confirmed||requested||!allowFan){confirmed=false;return SKIPPED;}requested=true;return LOW;}
+    if(!confirmed){confirmed=true;at=now;}
+    return now-at>=durationMs?STANDBY:WAIT;
+  }
+};
 class AutoAWGPolicy {
 public:
   enum State : uint8_t { MANUAL=0, WAIT=4, STARTING=5, RUN=6, DEFROST=7, FAULT=8, STOPPING=9 };
@@ -55,7 +72,7 @@ public:
   uint32_t offMs(uint32_t now)const{return offConfirmed?now-offSince:0;}
   static const char* name(State s){switch(s){case WAIT:return "AUTO_WAIT";case STARTING:return "AUTO_STARTING";case RUN:return "AUTO_RUN";case DEFROST:return "AUTO_DEFROST";case FAULT:return "AUTO_FAULT";case STOPPING:return "AUTO_STOPPING";default:return "MANUAL";}}
   static const char* reason(Fault f){switch(f){case SENSOR:return "SENSOR";case HOT:return "HOT";case LINK:return "LINK";case COMMAND:return "COMMAND";case POWER:return "POWER";case DEFROST_TIMEOUT:return "DEFROST_TIMEOUT";case START_TIMEOUT:return "START_TIMEOUT";case INHIBIT_TIMEOUT:return "INHIBIT_TIMEOUT";case FAN:return "FAN";case MODE:return "MODE";default:return "NONE";}}
-  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;offSince=now;desiredFan=2;transition(WAIT,now);return true;}
+  bool begin(uint32_t now,const Input& i){if(!cfg.valid()||owned()||!i.valid||!i.power||i.relay||!i.inhibited||!i.armed||i.busy||!i.sensors||i.hot>=cfg.hotC||i.fan<0)return false;fault=NONE;muted=false;sensorMissing=false;fanOverride=-1;offSince=now;desiredFan=0;transition(WAIT,now);return true;}
   void stop(uint32_t now){if(owned()&&state!=FAULT&&state!=STOPPING)transition(STOPPING,now);}
   bool leaveFault(const Input& i,uint32_t now=0){if(state!=FAULT||muted||!i.valid||i.busy||i.relay||(i.power&&!i.inhibited))return false;transition(MANUAL,now);fault=NONE;return true;}
   bool mayRearmFaultFan(uint32_t now,const Input& i,uint32_t statusAgeMs)const{
@@ -76,7 +93,7 @@ public:
       if(now-sensorMissingAt>=3000)trip(SENSOR,now);
       else {
         resetCondition();highTracking=false;
-        drainage=NO_DRAIN;drainConfirmed=false;desiredFan=2;
+        drainage=NO_DRAIN;drainConfirmed=false;desiredFan=state==WAIT?0:2;
         if((state==WAIT||state==DEFROST)&&(i.relay||!i.inhibited)){
           offConfirmed=false;offSince=now;
           return i.busy?Output{}:Output{INHIBIT,2};
@@ -84,11 +101,20 @@ public:
         if(state==RUN&&(!i.relay||i.inhibited)){
           transition(WAIT,now);return i.busy?Output{}:Output{INHIBIT,2};
         }
-        return i.busy||i.lockout||i.fan<0||i.fan==2?Output{}:Output{SET_FAN,2};
+        return i.busy||(i.lockout&&state!=WAIT)||i.fan<0||i.fan==desiredFan?Output{}:Output{SET_FAN,desiredFan};
       }
     }
     if(state==FAULT){desiredFan=2;if(muted)return {MUTE,2};if(i.busy)return {};if(!i.power)return {};if(!i.armed){if(i.inhibited&&!i.relay)return {};muted=true;return {MUTE,2};}if(!i.inhibited||i.relay){if(now-entered>=15000){muted=true;return {MUTE,2};}return {INHIBIT,2};}return i.lockout||i.fan<0||i.fan==2?Output{}:Output{SET_FAN,2};}
-    if(state==STOPPING){if(!i.relay&&i.inhibited&&!i.busy){transition(MANUAL,now);return {};}if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {NOTHING,2};}return i.busy?Output{}:Output{INHIBIT,2};}
+    if(state==STOPPING){
+      desiredFan=0;
+      if(!i.relay&&i.inhibited&&!i.busy){
+        if(i.fan==0){transition(MANUAL,now);return {};}
+        if(i.fan<0||now-entered>=45000){trip(FAN,now);return {};}
+        return {SET_FAN,0};
+      }
+      if((i.relay||!i.inhibited)&&now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {NOTHING,2};}
+      return i.busy?Output{}:Output{INHIBIT,0};
+    }
     if(state==DEFROST){
       // Preserve inhibition throughout thaw and drain. No release in this state.
       if(drainage==THAW_DRAIN){
@@ -109,18 +135,21 @@ public:
     if(state==RUN||state==STARTING){
       if(i.mode!=16){trip(MODE,now);return {};}
       if(i.relay){if(i.inhibited){trip(COMMAND,now);return {};}if(state==STARTING)transition(RUN,now);if(condition(now,i.evap<cfg.frostC,cfg.frostMs)){transition(DEFROST,now);desiredFan=2;return i.busy?Output{}:Output{INHIBIT,2};}}
-      else {resetCondition();if(state==RUN){transition(WAIT,now);offConfirmed=false;return i.busy?Output{}:Output{INHIBIT,desiredFan};}if(now-entered>=60000){trip(START_TIMEOUT,now);return {};}}
+      else {resetCondition();if(state==RUN){transition(WAIT,now);offConfirmed=false;desiredFan=0;return i.busy?Output{}:Output{INHIBIT,0};}if(now-entered>=60000){trip(START_TIMEOUT,now);return {};}}
     }
     if(state==WAIT){
-      if(i.relay||!i.inhibited){offConfirmed=false;if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {};}return i.busy?Output{}:Output{INHIBIT,desiredFan};}
+      if(i.relay||!i.inhibited){desiredFan=0;offConfirmed=false;if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {};}return i.busy?Output{}:Output{INHIBIT,0};}
       if(!offConfirmed){offConfirmed=true;offSince=now;}
-      if(i.busy||i.lockout)return {}; // Do not configure native UI during compressor lockout.
-      if(i.mode!=16)return {CONTINUOUS,desiredFan};
+      bool ready=i.permission&&!i.lockout&&now-offSince>=cfg.minOffMs;
+      if(!ready)desiredFan=0;
+      if(i.busy)return {};
       if(i.fan<0){trip(FAN,now);return {};}
+      // LOW is a fan-only goal while inhibited, including factory lockout.
+      // Mode changes and compressor release still wait for native permission.
+      if(!ready)return i.fan==0?Output{}:Output{SET_FAN,0};
+      if(i.mode!=16)return {CONTINUOUS,desiredFan};
       if(i.fan!=desiredFan)return {SET_FAN,desiredFan};
-      // No release until off dwell and factory lockout clear.
-      if(i.permission&&!i.lockout&&now-offSince>=cfg.minOffMs){transition(STARTING,now);return {RELEASE,desiredFan};}
-      return {};
+      transition(STARTING,now);return {RELEASE,desiredFan};
     }
     if(state==RUN){
       if(drainage==RUN_DRAIN){

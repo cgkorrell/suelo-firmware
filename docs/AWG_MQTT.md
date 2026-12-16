@@ -1,4 +1,6 @@
-## Current common rev2 command changes (0.8.2 / 80201 candidate)
+## Current common rev2 command changes (0.8.4 / 80401 candidate)
+
+Normal `stop` now inhibits the compressor, confirms LOW internal fan, runs LOW for 60 s, then requests native standby. `auto set stop_postrun_s SECONDS` (USB, safe manual state, 10–300 s, volatile) changes the trial interval. `STOP_POSTRUN` serial diagnostic shows progress. If LOW cannot be confirmed, the firmware reports incomplete post-run and requests standby while inhibited. Normal AUTO WAIT uses LOW until the existing off dwell and native permission qualify, then restores production speed before release. Defrost and fault behavior retained. Connected validation pending.
 
 `start TOKEN`, `stop TOKEN`, `reboot TOKEN` and `reset TOKEN` use the existing MQTT token gate. Start requests native power/inhibition and local dwell; stop requests inhibition followed by native standby. Reboot/reset requires a confirmed safe manual state and idle storage; stop first. For physically isolated bench hardware only, local USB `bench reboot` is available. Missing native status is not proof of isolation for remote reboot. Verify new status, not dispatch messages. Legacy direct native and auto commands remain for experiments. `production`, `operating_s` (per boot confirmed relay seconds), `outlet_c` and `outlet_rh` replace obsolete intake/PWM reporting. No release or connected ZAFRO test yet.
 
