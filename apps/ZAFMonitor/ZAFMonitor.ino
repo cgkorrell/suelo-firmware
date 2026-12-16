@@ -1,4 +1,4 @@
-// Standalone passive ZAFRO monitor, 0.1.0. NEVER drives either signal.
+// Standalone passive ZAFRO monitor, 0.1.1. NEVER drives either signal.
 // Classic ESP32: GPIO34 observes AWG TX; GPIO35 observes AWG RX.
 #include <Arduino.h>
 #include <esp_timer.h>
@@ -14,11 +14,13 @@ struct Event {uint32_t t; uint8_t ch,level;};
 static volatile Event queue[capacity];
 static volatile unsigned wr=0,rd=0;
 static volatile uint32_t lost=0;
+static volatile uint32_t edgeCount[2]={0,0};
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 static void IRAM_ATTR __attribute__((noinline)) capture(uint8_t ch,int pin){
   const uint32_t t=(uint32_t)esp_timer_get_time();
   const uint8_t level=digitalRead(pin);
   portENTER_CRITICAL_ISR(&mux);
+  ++edgeCount[ch];
   const unsigned next=(wr+1)%capacity;
   if(next==rd)++lost;
   else {queue[wr].t=t;queue[wr].ch=ch;queue[wr].level=level;wr=next;}
@@ -123,8 +125,8 @@ static void add(const Event &e){
 }
 void setup(){
   pinMode(txTap,INPUT);pinMode(rxTap,INPUT);
-  Serial.begin(230400);
-  Serial.println("ZAFRO PASSIVE MONITOR 0.1.0 TXtap=GPIO34 RXtap=GPIO35 baud=230400 no outputs");
+  Serial.begin(115200);
+  Serial.println("ZAFRO PASSIVE MONITOR 0.1.1 TXtap=GPIO34 RXtap=GPIO35 baud=115200 no outputs");
   attachInterrupt(digitalPinToInterrupt(txTap),txEdge,CHANGE);
   attachInterrupt(digitalPinToInterrupt(rxTap),rxEdge,CHANGE);
 }
@@ -142,8 +144,14 @@ void loop(){
     if(have)add(e);
   }while(have);
   for(unsigned i=0;i<2;i++)if(frames[i].n&&emptyAt>=frames[i].end&&emptyAt-frames[i].end>gapUs)finish(i);
-  if(millis()-lastReport>=60000){
+  if(millis()-lastReport>=(millis()<60000?5000u:60000u)){
     lastReport=millis();
+    uint32_t txEdges,rxEdges;
+    portENTER_CRITICAL(&mux);
+    txEdges=edgeCount[0];rxEdges=edgeCount[1];
+    portEXIT_CRITICAL(&mux);
+    Serial.printf("INPUTS TX_edges=%lu RX_edges=%lu TX_level=%d RX_level=%d\n",
+      (unsigned long)txEdges,(unsigned long)rxEdges,digitalRead(txTap),digitalRead(rxTap));
     Serial.printf("SUMMARY uptime_ms=%lu TX_good=%lu TX_bad=%lu RX_good=%lu RX_bad=%lu monitor_lost=%lu heartbeats=%lu max_hb_gap_us=%llu max_rx_good_gap_us=%llu\n",
       (unsigned long)millis(),(unsigned long)frames[0].good,(unsigned long)frames[0].bad,(unsigned long)frames[1].good,(unsigned long)frames[1].bad,(unsigned long)seenLost,(unsigned long)heartbeats,(unsigned long long)maxHeartbeat,(unsigned long long)frames[1].maxGoodGap);
   }
