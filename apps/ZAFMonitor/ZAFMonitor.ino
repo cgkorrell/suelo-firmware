@@ -5,6 +5,8 @@
 #include <math.h>
 #include <stdint.h>
 
+struct Frame; // Arduino's generated prototypes reference Frame before its definition.
+
 constexpr int txTap=34, rxTap=35;
 constexpr uint32_t gapUs=12000;
 constexpr unsigned capacity=8192, frameMax=512;
