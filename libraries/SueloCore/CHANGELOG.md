@@ -1,3 +1,6 @@
+## 0.10.3 — slow HX711 acquisition
+- Read at most once per second, without changing hardware RATE. Remove early-ready timing rejection; retain invalid-word, missing busy transition, repeated code and ready timeout checks, automatic recovery and NVS calibration. Eight accepted samples for tare/calibration, normally about eight seconds. Remove obsolete fast diagnostic counter.
+
 ## 0.10.2 — bind production request to heartbeat uptime
 - Include existing signed response uptime in the SUP production command; accept once per uptime second, including duplicate query/reconnect cases. Older monitor-only health remains compatible. SUP1 80301 required for production requests to AWG 80201. Report pending production transitions and allow ordinary native stop despite an OTA failure latch.
 
