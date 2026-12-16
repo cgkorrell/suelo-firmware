@@ -7,6 +7,7 @@ permissions:
 
 jobs:
   compile:
+    if: github.ref != 'refs/heads/research/zafro-monitor'
     runs-on: ubuntu-latest
 
     strategy:
@@ -184,3 +185,24 @@ jobs:
         with:
           name: bench-AWG2
           path: build/AWG2
+
+  compile-monitor:
+    if: github.ref == 'refs/heads/research/zafro-monitor'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 platform
+        run: |
+          arduino-cli config init
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.3.0 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+      - name: Compile passive monitor
+        run: |
+          set -o pipefail
+          mkdir -p build/ZAFMonitor
+          arduino-cli compile --fqbn esp32:esp32:esp32:FlashSize=4M,PartitionScheme=min_spiffs,DebugLevel=none --output-dir build/ZAFMonitor apps/ZAFMonitor 2>&1 | tee build/ZAFMonitor/compile.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-ZAFMonitor
+          path: build/ZAFMonitor
