@@ -4,6 +4,19 @@ Updated December 17, 2026. Source baseline: AWG1/AWG2 0.8.7 (80701), SUP1 0.8.3 
 
 This is the current interface, not a proposed future interface. Maintain this document with command changes. All commands below are USB serial (115200 baud, newline) unless the MQTT section explicitly permits remote use. Replace uppercase argument placeholders with actual values. Never include real credentials in logs or documentation. A slash between alternatives means choose one; it is not literal syntax. A request accepted or queued is not proof of completion. Use the verification command indicated. NVS means nonvolatile ESP32 configuration.
 
+## Telemetry terminology and compatibility
+
+See [TELEMETRY_DICTIONARY.csv](TELEMETRY_DICTIONARY.csv), reconciled from the Dashboard modernization draft against source at 34836fd. Canonical dotted keys remain proposed normalization names, not serial commands or renamed wire fields. The dictionary preserves all original field/key mappings and adds selected current SUP, AWG MQTT and HMI aliases; it is not an exhaustive diagnostic counter or binary LAN schema. Source verification does not establish physical sensor placement or live receiver deployment.
+
+- AWG exhaust = SHT_OUTLET_C/RH (air.outlet.temperature/rh); SUP plenum = plenum_c/rh (air.plenum.temperature/rh), not a per-AWG intake measurement.
+- AWG evap/hot settings refer to evaporator inlet and compressor outlet respectively. HX grams is calibrated mass, not cumulative water production. SUP earth60/earth120 distance units remain unverified.
+- AWG legacy intake, earth tube and external PWM columns remain in the 35-column Sheets schema but current samples leave them blank. SUP logs its own site data to /SUP1.log; no current SUP/PMON Sheets receiver integration.
+- SUP schedule limits MIN_C/MIN_RH refer to plenum temperature/RH; SOC1/SOC2 are percent; SOLAR1_W/SOLAR2_W are electrical watts. SIM/NONE provenance must accompany power values. No live SOC or energy efficiency is established.
+- SUP schedule mode -1=off, 0/1/2=fixed count, 3=auto; selected/pending are bitmasks (1 AWG1, 2 AWG2), not counts.
+- Native ZAF power is ON/OFF, not watts. Fan 0/1/2=LOW/MED/HIGH; unknown is -1 in status and blank in journal. Relay reported is not independent physical feedback. SUP contact feedback is a separate reset-relay measurement.
+- AWG journal and v3 wire system codes: 0 MANUAL, 1 OTA_MAINTENANCE, 2 OTA_FAILED, 3 OTA_BOOT_VALIDATION, 4 AUTO_WAIT, 5 AUTO_STARTING, 6 AUTO_RUN, 7 AUTO_DEFROST, 8 AUTO_FAULT, 9 AUTO_STOPPING, 10 AUTO_RECOVER. Sheets receiver maps to labels. OTA codes 0 NOT_CHECKED, 1 CHECKING, 2 CURRENT, 3 UPDATE_AVAILABLE, 4 OLDER, 5 CHECK_FAILED. Time quality 0 UNSYNCED, 1 SYNCED, 2 HOLDOVER; unknown capture time remains blank. Receiver adds boot_id, sequence, received_utc and upload_delay_s. Live receiver update remains pending.
+- Project yield is L/kWh; original proposed water.efficiency key uses Wh/L (reciprocal, 1000 divided by Wh/L). Do not silently change its unit or compute either metric from unmatched mass and power.
+
 ## 1. System diagnostics and logging
 
 | Command | Devices | Purpose / result |
