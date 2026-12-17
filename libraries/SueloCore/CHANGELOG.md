@@ -1,3 +1,6 @@
+## 0.10.7 — journal recovery state compatibility
+- Accept AUTO_RECOVER (10) in journal encode/decode; distinguish invalid telemetry (-307) from device mismatch (-301). No SD or native control changes.
+
 ## 0.10.6 — accept healthy native startup without cycling
 - Following explicit production start or our own power-on after qualified standby dwell, accept an already-running native compressor when required sensors, native permission/lockout, mode/fan and inhibition state are healthy. Configure CONTINUOUS/HIGH without deliberately inhibiting/releasing. If the native mode change itself stops the compressor, use existing inhibited WAIT. Use native permission and lockout for normal standby power-on, compressor release and post-thaw drainage; no duplicate local 200 s qualification. Retain configurable off-time fallback only after unexpected OFF or lost native status when native lockout has not been observed; observing OFF relay with lockout active and permission withheld removes the duplicate wait. A fallback satisfied before native power-on is not repeated. Unknown-link recovery inhibition, thaw/drain, confirmed protection and normal stop post-run retained. No automatic production request on ESP boot. No protocol timing changes.
 

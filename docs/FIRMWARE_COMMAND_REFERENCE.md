@@ -1,5 +1,5 @@
 # SUELO firmware command reference
-Updated 2026-12-17. AWG1/AWG2 0.8.6 (80601), SUP1 0.8.3 (80301), HMI1 0.2.3 (20301). AWG/SUP lists from actual device help; HMI from branch source. USB 115200, newline. Alternatives separated by |; substitute uppercase placeholders. Never commit credentials. Update this file with any command changes in the same firmware commit. Serial commands are not automatically MQTT-authorized.
+Updated 2026-12-17. AWG1/AWG2 0.8.7 (80701; bench validation pending), SUP1 0.8.3 (80301), HMI1 0.2.3 (20301). AWG/SUP lists from actual device help; HMI from branch source. USB 115200, newline. Alternatives separated by |; substitute uppercase placeholders. Never commit credentials. Update this file with any command changes in the same firmware commit. Serial commands are not automatically MQTT-authorized.
 
 ## AWG1 / AWG2
 Normal: `help`, `status`, `diag [on/off]`, `log quiet/normal/debug`, `inventory`, `telemetry on/off`, `telemetry interval SECONDS`, `start`, `stop`, `reboot`, `reset`, `memory`, `version`.

@@ -15,17 +15,17 @@ int main(){
  assert(TelemetryJournal::crc32("123456789",9)==0xcbf43926U);
  char line[TelemetryJournal::MAX_LINE];auto r=row(1);size_t len=TelemetryJournal::encode(r,line,sizeof line);assert(len>0);CloudSample parsed{};assert(TelemetryJournal::decode(line,parsed));assert(!strcmp(parsed.recordId,r.recordId)&&parsed.uptime==r.uptime&&parsed.values[0]==r.values[0]&&std::isnan(parsed.values[1])&&parsed.values[11]==-165128);
  len=TelemetryJournal::encode(r,line,sizeof line);line[6]^=1;assert(!TelemetryJournal::decode(line,parsed));assert(!TelemetryJournal::encode(r,line,8));
- for(uint8_t state=4;state<=9;++state){auto arow=row(1);arow.systemState=state;arow.build=50001;strcpy(arow.firmware,"0.5.0-rc1");assert(TelemetryJournal::encode(arow,line,sizeof line)&&TelemetryJournal::decode(line,parsed)&&parsed.systemState==state&&parsed.build==50001);}auto badState=row(1);badState.systemState=10;assert(!TelemetryJournal::encode(badState,line,sizeof line));
+ for(uint8_t state=4;state<=10;++state){auto arow=row(1);arow.systemState=state;arow.build=50001;strcpy(arow.firmware,"0.5.0-rc1");assert(TelemetryJournal::encode(arow,line,sizeof line)&&TelemetryJournal::decode(line,parsed)&&parsed.systemState==state&&parsed.build==50001);}auto badState=row(1);badState.systemState=11;assert(!TelemetryJournal::encode(badState,line,sizeof line));assert(j.append(badState)==TelemetryJournal::BAD_ROW);
  auto u=row(1,"");assert(TelemetryJournal::encode(u,line,sizeof line)&&TelemetryJournal::decode(line,parsed)&&parsed.timeQuality==0&&parsed.utc[0]==0);
  auto extreme=row(2);for(auto& v:extreme.values)v=-std::numeric_limits<float>::max();assert(TelemetryJournal::encode(extreme,line,sizeof line)&&TelemetryJournal::decode(line,parsed)&&parsed.values[0]==extreme.values[0]);
  auto bad=row(1);strcpy(bad.recordId,"AWG2-0123456789abcdef-1");assert(j.append(bad)==TelemetryJournal::BAD_ID);
  JournalBatch batch{};assert(j.readBatch(batch)==0&&batch.count==0);
  // Offline, unsynchronized data; rotate when a valid date becomes available.
  assert(j.append(u)==0&&SD.exists(f1));size_t size=SD.files[f1].size();assert(j.append(u)==0&&SD.files[f1].size()==size);
- staleNewAppendSize=true;for(unsigned i=2;i<=8;++i)assert(j.append(row(i))==0);staleNewAppendSize=false;
+ staleNewAppendSize=true;for(unsigned i=2;i<=8;++i){auto sample=row(i);if(i==3)sample.systemState=10;assert(j.append(sample)==0);}staleNewAppendSize=false;
  assert(SD.exists(f2));assert(j.append(row(9,"2026-12-10T12:00:00Z",40004,"abcdef0123456789"))==0&&SD.exists(f3));
  // Read without acknowledgment; reset/service reinitialization must replay exact IDs and provenance.
- assert(j.readBatch(batch)==0&&batch.count==5&&batch.rows[0].timeQuality==0&&!strcmp(batch.rows[4].recordId,row(5).recordId));
+ assert(j.readBatch(batch)==0&&batch.count==5&&batch.rows[0].timeQuality==0&&batch.rows[2].systemState==10&&batch.rows[3].systemState==0&&!strcmp(batch.rows[4].recordId,row(5).recordId));
  JournalBatch replay{};TelemetryJournal reboot;assert(reboot.begin("AWG1"));assert(reboot.readBatch(replay)==0&&replay.count==5&&!strcmp(replay.after.recordId,batch.after.recordId));
  assert(j.acknowledge(batch)==0&&SD.exists(a));assert(j.acknowledge(batch)==0);
  assert(reboot.readBatch(replay)==0&&replay.count==4&&replay.rows[3].build==40004&&!strcmp(replay.rows[3].firmware,"0.4.0-rc2-test"));
