@@ -12,7 +12,7 @@ inline Link linkState(bool configured,bool wifi,bool fresh,bool ever,bool offlin
 }
 inline Tone equipmentTone(const char* state){
  if(!strcmp(state,"FAULT"))return Tone::BAD;
- if(!strcmp(state,"OK")||!strcmp(state,"STANDBY")||!strcmp(state,"PRODUCING")||!strcmp(state,"ARMED")||!strcmp(state,"CHARGING")||!strcmp(state,"DISCHARGING"))return Tone::GOOD;
+ if(!strcmp(state,"OK")||!strcmp(state,"STANDBY")||!strcmp(state,"PRODUCING")||!strcmp(state,"RUNNING")||!strcmp(state,"ARMED")||!strcmp(state,"CHARGING")||!strcmp(state,"DISCHARGING"))return Tone::GOOD;
  return Tone::WARN;
 }
 inline int navPage(int page){return page>=AWG1_DETAIL?HOME:page;}
@@ -22,7 +22,7 @@ inline int touchPage(int page,int x,int y){
   if(y<148)return x<236?AWG1_DETAIL:x>=244?AWG2_DETAIL:page;
   return x<236?POWER:x>=244?SUP_DETAIL:page;
  }
- if(page==WATER&&x>=10&&x<470){if(y>=52&&y<148)return AWG1_DETAIL;if(y>=153&&y<249)return AWG2_DETAIL;}
+ if(page==WATER&&x>=10&&x<470){if(y>=118&&y<181)return AWG1_DETAIL;if(y>=184&&y<247)return AWG2_DETAIL;}
  return page;
 }
 }
