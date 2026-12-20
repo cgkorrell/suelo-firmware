@@ -49,5 +49,5 @@ void DS18B20Driver::update(){
   else finish();
 }
 bool DS18B20Driver::observed(const uint8_t* rom)const{for(unsigned i=0;i<count;i++)if(!memcmp(rom,probes[i].rom,8))return true;return false;}
-void DS18B20Driver::printInventory(Stream& out)const{for(unsigned i=0;i<count;i++){auto &p=probes[i];for(int j=0;j<8;j++)out.printf("%s%02X",j?"-":"",p.rom[j]);out.printf(" %s ",p.role>=0?roleName(Role(p.role)):"UNASSIGNED");if(converting)out.print("conversion pending");else if(isfinite(p.temp))out.printf("%.4f C",p.temp);else out.print("UNAVAILABLE");out.printf(" %s\n",p.powered?"external power":"unsupported power");}}
+void DS18B20Driver::printInventory(Print& out)const{for(unsigned i=0;i<count;i++){auto &p=probes[i];for(int j=0;j<8;j++)out.printf("%s%02X",j?"-":"",p.rom[j]);out.printf(" %s ",p.role>=0?roleName(Role(p.role)):"UNASSIGNED");if(converting)out.print("conversion pending");else if(isfinite(p.temp))out.printf("%.4f C",p.temp);else out.print("UNAVAILABLE");out.printf(" %s\n",p.powered?"external power":"unsupported power");}}
 }
