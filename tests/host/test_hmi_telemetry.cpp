@@ -20,7 +20,7 @@ int main(){Sample a,b;std::string sup="device=SUP1 version=0.5.0 build=50001 arm
  assert(linkState(false,true,false,false,false)==Link::UNCONFIGURED);assert(linkState(true,true,false,false,false)==Link::WAITING);assert(linkState(true,true,true,true,false)==Link::FRESH);assert(linkState(true,true,false,true,false)==Link::STALE);assert(linkState(true,false,false,true,false)==Link::OFFLINE);assert(linkState(true,true,false,true,true)==Link::OFFLINE);
  assert(equipmentTone("UNKNOWN")==Tone::WARN&&equipmentTone("BUSY")==Tone::WARN&&equipmentTone("FAULT")==Tone::BAD&&equipmentTone("STANDBY")==Tone::GOOD);
  assert(touchPage(HOME,20,54)==AWG1_DETAIL&&touchPage(HOME,300,54)==AWG2_DETAIL&&touchPage(HOME,20,180)==POWER&&touchPage(HOME,300,180)==SUP_DETAIL);
- assert(touchPage(HOME,240,54)==HOME&&touchPage(HOME,300,150)==HOME&&touchPage(WATER,20,180)==AWG2_DETAIL&&touchPage(AWG2_DETAIL,10,280)==HOME&&touchPage(SYSTEM,25,190)==SYSTEM&&navPage(SUP_DETAIL)==HOME);
+ assert(touchPage(HOME,240,54)==HOME&&touchPage(HOME,300,150)==HOME&&touchPage(WATER,20,80)==WATER&&touchPage(WATER,20,180)==AWG1_DETAIL&&touchPage(WATER,20,182)==WATER&&touchPage(WATER,20,200)==AWG2_DETAIL&&touchPage(AWG2_DETAIL,10,280)==HOME&&touchPage(SYSTEM,25,190)==SYSTEM&&navPage(SUP_DETAIL)==HOME);
  assert(touchPage(HOME,8,54)==HOME&&touchPage(HOME,470,200)==HOME&&touchPage(HOME,300,250)==HOME);
  for(int i=0;i<5;i++)assert(touchPage(AWG2_DETAIL,10+92*i,260)==i);
  assert(touchPage(AWG2_DETAIL,469,299)==SYSTEM&&touchPage(AWG2_DETAIL,470,299)==AWG2_DETAIL&&touchPage(AWG2_DETAIL,10,300)==AWG2_DETAIL);
