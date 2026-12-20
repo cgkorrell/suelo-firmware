@@ -355,7 +355,8 @@ private:
   bool saveWater(){
     Preferences p;if(!p.begin(otaNs,false))return false;
     // Pending sampling state is reset on restore; only confirmed accounting is used.
-    bool ok=p.putBytes("water",&water,sizeof water)==sizeof water;
+    auto stable=water;stable.pendingGrams=INT32_MIN;stable.pendingAt=0;
+    bool ok=p.putBytes("water",&stable,sizeof stable)==sizeof stable;
     p.end();if(ok){waterDirty=false;lastWaterPersist=millis();}
     return ok;
   }
@@ -390,7 +391,10 @@ private:
         console.println("WATER seed rejected: need manual standby and integer milliliters");return;
       }
       auto old=water;water.producedMl=uint32_t(amount);water.transferredMl=uint32_t(amount);
-      if(saveWater())console.printf("WATER historical produced/transferred set to %lu mL (per-device)\n",amount);
+      if(saveWater()){
+        rate5m=RateWindow{};rate1h=RateWindow{};rate24h=RateWindow{};sessionWaterMl=0;
+        console.printf("WATER historical produced/transferred set to %lu mL (per-device)\n",amount);
+      }
       else{water=old;console.println("WATER seed persistence failed");}
       return;
     }

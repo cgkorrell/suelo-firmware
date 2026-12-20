@@ -23,7 +23,7 @@ public:
 private:
   struct Credentials {char user[96]{},pass[128]{};};
   struct Result {bool dispatched;uint32_t session;};
-  struct Output {char text[224]{};uint32_t session=0;bool diagnostic=false;};
+  struct Output {char text[224]{};bool diagnostic=false;};
   Credentials cfg{};
   char id[8]{},version[32]{},ns[16]{},clientId[24]{};
   char cmdTopic[64]{},statusTopic[64]{},eventTopic[64]{},diagTopic[64]{},responseTopic[64]{},availTopic[64]{};
@@ -151,7 +151,7 @@ private:
             event(r.dispatched?"DISPATCHED":"REJECTED_EXPIRED_OR_BLOCKED");dirty=true;
           }
           Output output{};
-          if(outputs&&xQueueReceive(outputs,&output,0)==pdPASS&&output.session==session.load()){
+          if(outputs&&xQueueReceive(outputs,&output,0)==pdPASS){
             if(!mqtt.publish(output.diagnostic?diagTopic:responseTopic,output.text,false)){
               connectionFailure(PH_STATUS_FAILED);lose(false);
             }
@@ -205,7 +205,7 @@ public:
   // Called only by the AWG loop. MQTT publishing remains in the network worker.
   void reply(const char* text,bool diagnostic){
     if(!outputs||!text||!text[0])return;
-    Output o{};snprintf(o.text,sizeof o.text,"%s",text);o.session=session.load();o.diagnostic=diagnostic;
+    Output o{};snprintf(o.text,sizeof o.text,"%s",text);o.diagnostic=diagnostic;
     if(xQueueSend(outputs,&o,0)!=pdPASS)outputDropped.fetch_add(1);
   }
   void status(Print& out=Serial){

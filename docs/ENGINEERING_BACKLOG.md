@@ -1,4 +1,4 @@
-# Engineering backlog — December 14, 2026
+> **December 20 AWG 0.8.9 source candidate:** Common MQTT/USB command dispatcher with no MQTT tokens; status vs on-demand diagnostics; disconnected-Zafro bench OTA; per-device persistent water/operating counters; fan/water LAN metrics. GitHub compilation and connected field validation pending. Follow-ups: verify AWG1 bench OTA, AWG2 connected OTA and water accounting against a real pump-out. SUP1/HMI1 MQTT parity remains a separate unimplemented workstream.\n\n# Engineering backlog — December 14, 2026
 
 Current priorities for the revised architecture; supersedes the HMI1 build 10001 backlog. See December 17 closeout below for current status; earlier entries are historical. Historical qualifications and decisions remain in git history and existing device-specific documents.
 

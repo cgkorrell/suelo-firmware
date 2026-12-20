@@ -1,3 +1,20 @@
+# AWG direct MQTT — 0.8.9 / 80901 source candidate (December 20, 2026)
+
+This is the current **source behavior**, not yet deployed to the two ESP32s. Earlier notes below are historical and token-based instructions apply **only** to installed versions 0.8.7/0.8.8.
+
+Both AWGs use the identical compiled firmware and retain their own NVS device identity, Wi-Fi/MQTT credentials, HX calibration and accounting. The MQTT transport uses the existing TLS-authenticated EMQX connection; rotating command tokens and the separate MQTT command whitelist were removed. USB and MQTT send the same exact command lines to the same dispatcher, retaining the same local/native equipment protections.
+
+- Subscribe to `suelo/rancho/awg1/#` or `suelo/rancho/awg2/#`.
+- Publish a plain UTF-8 command (e.g. `stop`, `start`, `diag`, `ota check`, `ota update`, `water status`) to `suelo/rancho/awg2/cmd` (or awg1). QoS 1, **retain false**. No token.
+- `/status` is a retained, roughly five-second human operational summary: operating state, compressor/fan, exhaust/evaporator/compressor temperatures, reservoir water, production, transfer, rate and operating time.
+- `/response` contains USB-style command responses in ordered non-retained chunks. `diag` sends its engineering report through `/diag`, also in chunks. `/event` announces queue/dispatch outcomes. `/availability` is the MQTT online/offline indicator.
+- `water seed 23697` on **AWG2 only**, while in manual standby, initializes previously collected and emptied water to the actual December 20 measurement (23.697 L). Do **not** issue the seed more than once or on AWG1. New samples then increase totals separately on stable fill/drain events. Rates are shown as N/A until their first completed 5-minute/1-hour/24-hour observation period.
+- `ota update` requires confirmed local-safe equipment state when the Zafro is connected. No detected Zafro connection permits bench OTA; no separate bench flag. Verified OTA image handling and local factory protection remain. The old 0.8.7 AWG1 needs a USB flash to acquire this change.
+
+USB and MQTT outputs share the primary command formatter. Some worker-originated asynchronous service messages still appear on USB; MQTT command replies report rejected/stale requests and output-queue losses via `mqtt status`. CI compilation and connected equipment validation are distinct from a GitHub commit.
+
+---
+
 ## Current common rev2 command changes (0.8.4 / 80401 candidate)
 
 Normal `stop` now inhibits the compressor, confirms LOW internal fan, runs LOW for 60 s, then requests native standby. `auto set stop_postrun_s SECONDS` (USB, safe manual state, 10–300 s, volatile) changes the trial interval. `STOP_POSTRUN` serial diagnostic shows progress. If LOW cannot be confirmed, the firmware reports incomplete post-run and requests standby while inhibited. Normal AUTO WAIT uses LOW until the existing off dwell and native permission qualify, then restores production speed before release. Defrost and fault behavior retained. Connected validation pending.
