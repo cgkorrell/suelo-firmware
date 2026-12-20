@@ -25,5 +25,6 @@ inline int digitalRead(int){return mockRx;}
 inline void digitalWrite(int,int v){if(v!=mockTx){mockTx=v;txEdges.push_back({mockTime,v});}}
 inline int digitalPinToInterrupt(int p){return p;}
 inline void attachInterruptArg(int,void(*f)(void*),void* a,int){mockISR=f;mockArg=a;}
-struct MockSerial{template<class... A>void printf(const char*,A...){} void println(const char* = ""){} };
+struct Print{template<class... A>void printf(const char*,A...){} void println(const char* = ""){} };
+struct MockSerial:Print{};
 inline MockSerial Serial;
