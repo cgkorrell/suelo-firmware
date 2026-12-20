@@ -11,7 +11,7 @@ int main(){
   assert(p("status")&&p("diag")&&p("ota status")&&p("ota check")&&p("ota update"));
   assert(p("zaf power toggle")&&p("mqtt clear")&&p("wifi ssid RANCH"));
   assert(p("tare")&&p("water seed 23697")&&p("start")&&p("reset"));
-  assert(!p("")&&!p("  ")&&!p("stop\n")&&!p(std::string("stop\\0reset",10)));
+  assert(!p("")&&!p("  ")&&!p("stop\n")&&!p(std::string("stop\0reset",10)));
   assert(!p(std::string(COMMAND_CAPACITY,'A')));
   assert(dispatchable(100,99,3,3,true,false));
   assert(!dispatchable(2100,100,3,3,true,false));
