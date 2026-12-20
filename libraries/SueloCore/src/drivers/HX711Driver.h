@@ -7,7 +7,7 @@ public:
   Reading grams; Health health; long raw=0;
   void begin(int dat,int clk,const char* device);
   void update(bool allowSave);
-  bool tare(); bool calibrate(float mass); bool clear(); void printStatus() const;
+  bool tare(); bool calibrate(float mass); bool clear(); void printStatus(Print& out=Serial) const;
   bool calibrated() const {return zeroed&&isfinite(scale)&&scale!=0;}
   bool busy() const {return job!=0;}
 private:

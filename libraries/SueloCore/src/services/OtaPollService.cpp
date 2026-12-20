@@ -48,10 +48,10 @@ uint32_t OtaPollService::completedChecks(){Snapshot s{};if(snapshots)xQueuePeek(
 uint32_t OtaPollService::candidateBuild(){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);return s.valid?s.manifest.build:0;}
 int OtaPollService::lastHttp(){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);return s.http;}
 uint8_t OtaPollService::stateCode(){Snapshot s{};if(!worker||!snapshots)return 0;xQueuePeek(snapshots,&s,0);return s.busy?1:!s.attempts?0:!s.valid?5:s.manifest.build>currentBuild?3:s.manifest.build==currentBuild?2:4;}
-void OtaPollService::printStatus(){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);
+void OtaPollService::printStatus(Print& out){Snapshot s{};if(snapshots)xQueuePeek(snapshots,&s,0);
   const char* state=!worker?"UNAVAILABLE":s.busy?"CHECKING":!s.attempts?"NOT_CHECKED":!s.valid?"CHECK_FAILED":s.manifest.build>currentBuild?"UPDATE_AVAILABLE":s.manifest.build==currentBuild?"CURRENT":"OLDER";
-  Serial.printf("OTA state=%s polling=%d current=%s build=%lu attempts=%lu failures=%lu http=%d slot=%lu check_age_ms=%lu\n",state,automatic.load(),currentVersion,(unsigned long)currentBuild,(unsigned long)s.attempts,(unsigned long)s.failures,s.http,(unsigned long)slot,(unsigned long)(s.attempts?millis()-s.lastCheck:0));
-  Serial.printf("OTA manifest=%s\n",url);
-  if(s.valid)Serial.printf("OTA candidate=%s build=%lu file=%s size=%lu sha256=%s\n",s.manifest.version,(unsigned long)s.manifest.build,s.manifest.file,(unsigned long)s.manifest.size,s.manifest.sha256);
+  out.printf("OTA state=%s polling=%d current=%s build=%lu attempts=%lu failures=%lu http=%d slot=%lu check_age_ms=%lu\n",state,automatic.load(),currentVersion,(unsigned long)currentBuild,(unsigned long)s.attempts,(unsigned long)s.failures,s.http,(unsigned long)slot,(unsigned long)(s.attempts?millis()-s.lastCheck:0));
+  out.printf("OTA manifest=%s\n",url);
+  if(s.valid)out.printf("OTA candidate=%s build=%lu file=%s size=%lu sha256=%s\n",s.manifest.version,(unsigned long)s.manifest.build,s.manifest.file,(unsigned long)s.manifest.size,s.manifest.sha256);
 }
 }

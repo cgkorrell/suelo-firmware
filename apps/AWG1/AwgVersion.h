@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
 namespace AwgVersion {
-constexpr char VERSION[]="0.8.8";
-constexpr uint32_t BUILD=80801;
+constexpr char VERSION[]="0.8.9";
+constexpr uint32_t BUILD=80901;
 }

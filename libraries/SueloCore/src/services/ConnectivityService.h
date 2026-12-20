@@ -19,12 +19,12 @@ public:
   bool begin(const char* device);
   bool reconnect();
   bool sync();
-  void printWifi();
+  void printWifi(Print& out=Serial);
   bool stageSSID(const char* value);
   bool stagePassword(const char* value);
   bool saveCredentials();
   bool clearCredentials();
-  void printTime();
+  void printTime(Print& out=Serial);
   bool connected(){return get().connected;}
   int32_t signalDbm(){auto s=get();return s.connected?s.rssi:INT32_MIN;}
   bool clockSynced(){auto s=get();return s.ntpSeen&&s.clockValid;}

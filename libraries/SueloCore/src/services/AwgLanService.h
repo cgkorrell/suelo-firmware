@@ -53,6 +53,6 @@ public:
  void publish(const lanproto::Sample& s){if(samples)xQueueOverwrite(samples,&s);}
  bool configure(unsigned d,const char* ip,const char* key){if(!jobs||d>1||(d==0&&!strcmp(id,"SUP1")))return false;IPAddress a;Job j{};j.peer=d;j.op=1;if(!a.fromString(ip)||!a[0]||a[0]>=224||!lanproto::decodeKey(key,j.bytes+4))return false;for(int i=0;i<4;i++)j.bytes[i]=a[i];bool ok=xQueueSend(jobs,&j,0)==pdPASS;memset(&j,0,sizeof j);return ok;}
  bool clear(unsigned d){if(!jobs||d>1||(d==0&&!strcmp(id,"SUP1")))return false;Job j{};j.peer=d;j.op=2;return xQueueSend(jobs,&j,0)==pdPASS;}
- void status(){Info i[2]{};if(infos)xQueuePeek(infos,&i,0);for(unsigned d=0;d<2;d++)Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN peer=%s configured=%d bound=%d ip=%u.%u.%u.%u accepted=%lu rejected=%lu boot=%s restart_request=DISABLED\n",id,version,(unsigned long)build,name(d),i[d].configured,i[d].bound,i[d].ip[0],i[d].ip[1],i[d].ip[2],i[d].ip[3],(unsigned long)i[d].accepted,(unsigned long)i[d].rejected,boot);}
+ void status(Print& out=Serial){Info i[2]{};if(infos)xQueuePeek(infos,&i,0);for(unsigned d=0;d<2;d++)out.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN peer=%s configured=%d bound=%d ip=%u.%u.%u.%u accepted=%lu rejected=%lu boot=%s restart_request=DISABLED\n",id,version,(unsigned long)build,name(d),i[d].configured,i[d].bound,i[d].ip[0],i[d].ip[1],i[d].ip[2],i[d].ip[3],(unsigned long)i[d].accepted,(unsigned long)i[d].rejected,boot);}
 };
 }

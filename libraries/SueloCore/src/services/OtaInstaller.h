@@ -18,7 +18,7 @@ public:
  void permit(bool safe){permission.store(safe); }
  bool allowed() const {return permission.load();}
  State state() const{return State(phase.load());}
- void status();
+ void status(Print& out=Serial);
  int lastError() const{return error.load();}
  uint32_t bytesWritten() const{return written.load();}
  bool activate();

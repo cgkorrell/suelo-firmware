@@ -28,9 +28,9 @@ bool HX711Driver::persist(double z,double s,bool v){
 bool HX711Driver::tare(){if(job)return false;job=1;n=0;sum=0;started=millis();return true;}
 bool HX711Driver::calibrate(float mass){if(job||!zeroed||!isfinite(mass)||mass<=0)return false;job=2;n=0;sum=0;known=mass;started=millis();return true;}
 bool HX711Driver::clear(){if(job||!persist(0,0,false))return false;zero=scale=0;zeroed=false;saved=true;grams.invalidate();return true;}
-void HX711Driver::printStatus() const {
-  Serial.printf("HX calibrated=%d zeroed=%d saved=%d zero=%.6f scale_counts_per_g=%.9f job=%u\n",calibrated(),zeroed,saved,zero,scale,unsigned(job));
-  Serial.printf("HX_HEALTH valid=%d fault=%d settling=%d rejected=%lu stuck=%lu no_busy_edge=%lu timeouts=%lu recovery_attempts=%lu recovered=%lu\n",health.valid,faulted,settling,(unsigned long)rejected,(unsigned long)stuckReads,(unsigned long)noEdge,(unsigned long)timeouts,(unsigned long)recoveries,(unsigned long)recovered);
+void HX711Driver::printStatus(Print& out) const {
+  out.printf("HX calibrated=%d zeroed=%d saved=%d zero=%.6f scale_counts_per_g=%.9f job=%u\n",calibrated(),zeroed,saved,zero,scale,unsigned(job));
+  out.printf("HX_HEALTH valid=%d fault=%d settling=%d rejected=%lu stuck=%lu no_busy_edge=%lu timeouts=%lu recovery_attempts=%lu recovered=%lu\n",health.valid,faulted,settling,(unsigned long)rejected,(unsigned long)stuckReads,(unsigned long)noEdge,(unsigned long)timeouts,(unsigned long)recoveries,(unsigned long)recovered);
 }
 // Bounded 25-pulse transaction, channel A gain 128. No library wait_ready loop.
 // Mask interrupts during the short clock sequence to prevent accidental power-down.

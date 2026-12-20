@@ -98,6 +98,6 @@ bool ConnectivityService::clearCredentials(){
   bool ok=!p.isKey("net")||p.remove("net");p.end();
   if(ok){pendingReboot=true;memset(stagedPassword,0,sizeof stagedPassword);memset(stagedSSID,0,sizeof stagedSSID);stagedSsidSet=stagedPasswordSet=false;}return ok;
 }
-void ConnectivityService::printWifi(){auto s=get();Serial.printf("WIFI configured=%d worker=%d connected=%d status=%d IP=%s RSSI=%d attempts=%lu disconnects=%lu\n",s.configured,worker!=nullptr,s.connected,s.status,s.connected?s.ip:"UNAVAILABLE",s.rssi,(unsigned long)s.attempts,(unsigned long)s.disconnects);Serial.printf("WIFI source=%s pending_reboot=%d\n",fromNvs?"NVS":s.configured?"BUILD":"NONE",pendingReboot);}
-void ConnectivityService::printTime(){auto s=get();char stamp[25];bool valid=utc(stamp,sizeof(stamp));Serial.printf("TIME UTC=%s clock_valid=%d ntp_seen=%d sync_age_ms=",valid?stamp:"UNSYNCED",valid,s.ntpSeen);if(s.ntpSeen)Serial.printf("%lu\n",(unsigned long)(millis()-s.lastSyncMs));else Serial.println("UNAVAILABLE");}
+void ConnectivityService::printWifi(Print& out){auto s=get();out.printf("WIFI configured=%d worker=%d connected=%d status=%d IP=%s RSSI=%d attempts=%lu disconnects=%lu\n",s.configured,worker!=nullptr,s.connected,s.status,s.connected?s.ip:"UNAVAILABLE",s.rssi,(unsigned long)s.attempts,(unsigned long)s.disconnects);out.printf("WIFI source=%s pending_reboot=%d\n",fromNvs?"NVS":s.configured?"BUILD":"NONE",pendingReboot);}
+void ConnectivityService::printTime(Print& out){auto s=get();char stamp[25];bool valid=utc(stamp,sizeof(stamp));out.printf("TIME UTC=%s clock_valid=%d ntp_seen=%d sync_age_ms=",valid?stamp:"UNSYNCED",valid,s.ntpSeen);if(s.ntpSeen)out.printf("%lu\n",(unsigned long)(millis()-s.lastSyncMs));else out.println("UNAVAILABLE");}
 }

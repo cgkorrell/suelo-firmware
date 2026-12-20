@@ -104,9 +104,9 @@ int SdService::files(){
  File root=SD.open("/");if(!root||!root.isDirectory()){root.close();return -31;}
  unsigned count=0;while(count<32){File f=root.openNextFile();if(!f)break;Serial.printf("SD_FILE %s %.96s size=%llu\n",f.isDirectory()?"DIR":"FILE",f.name(),(unsigned long long)f.size());f.close();++count;vTaskDelay(1);}root.close();Serial.printf("SD_FILES count=%u limit=32\n",count);return 0;
 }
-void SdService::status(bool bootEnabled) const{
- Serial.printf("SD_TIMING lock_ms=%lu max_lock_ms=%lu fs_ms=%lu max_fs_ms=%lu\n",(unsigned long)lockMs.load(),(unsigned long)maxLockMs.load(),(unsigned long)fsMs.load(),(unsigned long)maxFsMs.load());
- Serial.printf("SD_POLICY on_demand=1 mounts=%lu unmounts=%lu stress_passed=%lu stack_free_bytes=%lu capacity_cached=1\n",(unsigned long)mounts.load(),(unsigned long)unmounts.load(),(unsigned long)stressPassed.load(),(unsigned long)stackFree.load());
- Serial.printf("SD available=%d enabled=%d mounted=%d busy=%d spi_hz=%lu jobs=%lu errors=%lu last_result=%d last_ms=%lu max_ms=%lu heap_before=%lu heap_after=%lu capacity_mib=%lu free_mib=%lu\n",available(),bootEnabled,mounted(),busy(),(unsigned long)SPI_HZ,(unsigned long)jobs.load(),(unsigned long)errors.load(),result.load(),(unsigned long)elapsed.load(),(unsigned long)maxElapsed.load(),(unsigned long)heapBefore.load(),(unsigned long)heapAfter.load(),(unsigned long)capacityMiB.load(),(unsigned long)freeMiB.load());
+void SdService::status(bool bootEnabled,Print& out) const{
+ out.printf("SD_TIMING lock_ms=%lu max_lock_ms=%lu fs_ms=%lu max_fs_ms=%lu\n",(unsigned long)lockMs.load(),(unsigned long)maxLockMs.load(),(unsigned long)fsMs.load(),(unsigned long)maxFsMs.load());
+ out.printf("SD_POLICY on_demand=1 mounts=%lu unmounts=%lu stress_passed=%lu stack_free_bytes=%lu capacity_cached=1\n",(unsigned long)mounts.load(),(unsigned long)unmounts.load(),(unsigned long)stressPassed.load(),(unsigned long)stackFree.load());
+ out.printf("SD available=%d enabled=%d mounted=%d busy=%d spi_hz=%lu jobs=%lu errors=%lu last_result=%d last_ms=%lu max_ms=%lu heap_before=%lu heap_after=%lu capacity_mib=%lu free_mib=%lu\n",available(),bootEnabled,mounted(),busy(),(unsigned long)SPI_HZ,(unsigned long)jobs.load(),(unsigned long)errors.load(),result.load(),(unsigned long)elapsed.load(),(unsigned long)maxElapsed.load(),(unsigned long)heapBefore.load(),(unsigned long)heapAfter.load(),(unsigned long)capacityMiB.load(),(unsigned long)freeMiB.load());
 }
 }

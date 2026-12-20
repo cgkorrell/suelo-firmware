@@ -22,7 +22,7 @@ public:
   bool requestOnce(){uint8_t idle=0;return worker&&once.compare_exchange_strong(idle,1);}
   bool oncePending() const{return once.load()!=0;}
   void cancelOnce(){uint8_t queued=1;once.compare_exchange_strong(queued,0);}
-  void printStatus();
+  void printStatus(Print& out=Serial);
   uint8_t stateCode();
   bool enabled() const{return automatic.load();}
   bool newer(OtaManifest& out);

@@ -22,7 +22,7 @@ public:
   bool samplingEnabled() const{return automatic.load()||storageEnabled.load();}
   void setStorageEnabled(bool enabled){storageEnabled.store(enabled&&storageSupported);kick.store(true);}
   bool enqueue(CloudSample sample,bool test=false);
-  void printStatus();void printSyncStatus();
+  void printStatus(Print& out=Serial);void printSyncStatus(Print& out=Serial);
   bool syncNow(){if(!ready||pendingReboot)return false;kick.store(true);force.store(true);return true;}
   // Main loop cannot initiate OTA while a cloud/SD transaction or volatile sample is outstanding.
   bool quiesce();void resume(){gate.store(0);}

@@ -16,7 +16,7 @@ public:
  // Synchronous only for the background cloud worker; callback executes on SD worker.
  // -10 means busy/lease contention, not a media error.
  int transact(int (*operation)(void*),void* context);
- void status(bool bootEnabled) const;
+ void status(bool bootEnabled,Print& out=Serial) const;
 private:
  int csPin=-1,clkPin=-1,mosiPin=-1,misoPin=-1;
  TaskHandle_t task=nullptr;

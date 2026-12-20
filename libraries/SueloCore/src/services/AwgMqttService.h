@@ -4,7 +4,6 @@
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <Preferences.h>
-#include <esp_random.h>
 #include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -19,20 +18,21 @@ namespace suelo {
 // can dispatch an actuator command; no controller pointers cross this boundary.
 class AwgMqttService {
 public:
-  struct Snapshot {uint32_t at=0;bool valid=false,blocked=false;char text[700]{};};
-  struct Request {awgmqtt::Command cmd=awgmqtt::INVALID;uint32_t at=0,session=0;};
+  struct Snapshot {uint32_t at=0;bool valid=false,blocked=false;char text[900]{};};
+  struct Request {char command[awgmqtt::COMMAND_CAPACITY]{};uint32_t at=0,session=0;};
 private:
   struct Credentials {char user[96]{},pass[128]{};};
-  struct Result {awgmqtt::Command cmd;bool dispatched;uint32_t session;};
+  struct Result {bool dispatched;uint32_t session;};
+  struct Output {char text[224]{};uint32_t session=0;bool diagnostic=false;};
   Credentials cfg{};
   char id[8]{},version[32]{},ns[16]{},clientId[24]{};
-  char cmdTopic[64]{},statusTopic[64]{},eventTopic[64]{},diagTopic[64]{},availTopic[64]{};
+  char cmdTopic[64]{},statusTopic[64]{},eventTopic[64]{},diagTopic[64]{},responseTopic[64]{},availTopic[64]{};
   uint32_t build=0;
   ConnectivityService* net=nullptr;
-  QueueHandle_t snapshots=nullptr,requests=nullptr,results=nullptr;
+  QueueHandle_t snapshots=nullptr,requests=nullptr,results=nullptr,outputs=nullptr;
   TaskHandle_t task=nullptr;
   std::atomic<bool> online{false},disabled{false},suspended{false};
-  std::atomic<uint32_t> session{0},attempts{0};
+  std::atomic<uint32_t> session{0},attempts{0},outputDropped{0};
   enum Phase : uint8_t { PH_IDLE, PH_WAIT_SNAPSHOT, PH_WAIT_MAINTENANCE, PH_WAIT_WIFI, PH_WAIT_CLOCK, PH_WAIT_LEASE, PH_CONNECTING, PH_CONNECT_FAILED, PH_SUBSCRIBE_FAILED, PH_AVAIL_FAILED, PH_ONLINE, PH_LINK_LOST, PH_STATUS_FAILED, PH_DISABLED };
   std::atomic<Phase> phase{PH_IDLE};
   std::atomic<int> lastMqttState{0},lastTlsError{0};
@@ -57,7 +57,6 @@ private:
   };
   MqttTlsClient tls;
   PubSubClient mqtt{tls};
-  awgmqtt::Gate gate;
   Snapshot latest{};
   uint32_t lastTry=0,lastStatus=0;
   bool tried=false,dirty=true;
@@ -79,54 +78,38 @@ private:
   void identity(char* out,size_t n,const char* suffix){
     snprintf(out,n,"DEVICE=%s VERSION=%s BUILD=%lu %s",id,version,(unsigned long)build,suffix);
   }
-  void event(const char* result,awgmqtt::Command c){
-    char out[200],detail[120];snprintf(detail,sizeof detail,"MQTT_COMMAND result=%s command=%s",result,awgmqtt::name(c));
+  void event(const char* result){
+    char out[160],detail[96];snprintf(detail,sizeof detail,"MQTT_COMMAND result=%s",result);
     identity(out,sizeof out,detail);mqtt.publish(eventTopic,out,false);
   }
   void lose(bool graceful){
-    online.store(false);session.fetch_add(1);gate.clear();
+    online.store(false);session.fetch_add(1);
     if(graceful&&mqtt.connected()&&mqtt.publish(availTopic,"offline",true))mqtt.disconnect();
     tls.stop();HttpsTransport::mqttReleased();dirty=true;
   }
-  void issue(uint32_t now){
-    uint8_t random[16];esp_fill_random(random,sizeof random);char t[33]{};
-    const char* hex="0123456789abcdef";
-    for(unsigned i=0;i<16;++i){t[2*i]=hex[random[i]>>4];t[2*i+1]=hex[random[i]&15];}
-    gate.issue(t,now);
-  }
   void onMessage(char* topic,uint8_t* bytes,unsigned n){
     if(strcmp(topic,cmdTopic))return;
-    auto p=awgmqtt::parse(reinterpret_cast<const char*>(bytes),n);
-    uint32_t now=millis();
-    if(p.cmd==awgmqtt::INVALID){event("REJECTED_SYNTAX",p.cmd);return;}
-    if(!awgmqtt::changes(p.cmd)){
-      if(p.cmd==awgmqtt::STATUS){dirty=true;return;}
-      char out[800];
-      if(fresh(now))snprintf(out,sizeof out,"%s sample_age_ms=%lu",latest.text,(unsigned long)(now-latest.at));
-      else identity(out,sizeof out,"fresh=0 controller_snapshot=STALE");
-      mqtt.publish(diagTopic,out,false);return;
+    Request r{};uint32_t now=millis();
+    if(!awgmqtt::parse(reinterpret_cast<const char*>(bytes),n,r.command,sizeof r.command)){
+      event("REJECTED_SYNTAX");return;
     }
-    if(!ready(now)||!gate.consume(p,now)){event("REJECTED_NOT_READY_OR_TOKEN",p.cmd);return;}
-    dirty=true;
-    Request r{p.cmd,now,session.load()};
-    if(xQueueSend(requests,&r,0)!=pdPASS)event("REJECTED_QUEUE_BUSY",p.cmd);
-    else event("QUEUED",p.cmd);
+    if(!ready(now)){event("REJECTED_NOT_READY");return;}
+    r.at=now;r.session=session.load();
+    if(xQueueSend(requests,&r,0)!=pdPASS)event("REJECTED_QUEUE_BUSY");
+    else{dirty=true;event("QUEUED");}
   }
   bool sendStatus(uint32_t now){
-    bool r=ready(now);
-    if(!r)gate.clear();else if(!gate.fresh(now))issue(now);
-    char out[900],prefix[760];
-    if(fresh(now))snprintf(prefix,sizeof prefix,"%s fresh=1 sample_age_ms=%lu",latest.text,(unsigned long)(now-latest.at));
-    else identity(prefix,sizeof prefix,"fresh=0 controller_snapshot=STALE");
-    snprintf(out,sizeof out,"%s ready=%d token=%s token_ttl_ms=%lu",prefix,int(r),
-             r?gate.token:"NONE",(unsigned long)(r?awgmqtt::Gate::TTL-uint32_t(now-gate.issued):0));
-    lastStatus=now;dirty=false;return mqtt.publish(statusTopic,out,true);
+    char out[1000];
+    if(fresh(now))snprintf(out,sizeof out,"%s",latest.text);
+    else identity(out,sizeof out,"\nStatus: N/A (waiting for fresh measurements)");
+    lastStatus=now;dirty=false;
+    return mqtt.publish(statusTopic,out,true);
   }
   void run(){
     tls.setCACert(AWG_BROKER_CA);tls.setHandshakeTimeout(8);
     mqtt.setServer(HOST,8883);mqtt.setKeepAlive(30);mqtt.setSocketTimeout(5);
     mqtt.setCallback([this](char* topic,uint8_t* bytes,unsigned n){onMessage(topic,bytes,n);});
-    if(!mqtt.setBufferSize(1024)){disabled.store(true);Serial.println("AWG MQTT buffer unavailable; control unaffected");}
+    if(!mqtt.setBufferSize(1536)){disabled.store(true);Serial.println("AWG MQTT buffer unavailable; control unaffected");}
     for(;;){
       xQueuePeek(snapshots,&latest,0);
       uint32_t now=millis();
@@ -155,7 +138,7 @@ private:
             else if(!mqtt.subscribe(cmdTopic,1)){connectionFailure(PH_SUBSCRIBE_FAILED);lose(false);}
             else if(!mqtt.publish(availTopic,"online",true)){connectionFailure(PH_AVAIL_FAILED);lose(false);}
             else{
-              session.fetch_add(1);gate.clear();lastMqttState.store(0);lastTlsError.store(0);phase.store(PH_ONLINE);online.store(true);dirty=true;
+              session.fetch_add(1);lastMqttState.store(0);lastTlsError.store(0);phase.store(PH_ONLINE);online.store(true);dirty=true;
               Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT_CONNECTED attempt=%lu\n",id,version,(unsigned long)build,(unsigned long)attempts.load());
             }
           }
@@ -165,10 +148,16 @@ private:
         else{
           Result r{};
           if(xQueueReceive(results,&r,0)==pdPASS&&r.session==session.load()){
-            event(r.dispatched?"DISPATCHED_VERIFY_STATUS":"REJECTED_EXPIRED_OR_BLOCKED",r.cmd);dirty=true;
+            event(r.dispatched?"DISPATCHED":"REJECTED_EXPIRED_OR_BLOCKED");dirty=true;
+          }
+          Output output{};
+          if(outputs&&xQueueReceive(outputs,&output,0)==pdPASS&&output.session==session.load()){
+            if(!mqtt.publish(output.diagnostic?diagTopic:responseTopic,output.text,false)){
+              connectionFailure(PH_STATUS_FAILED);lose(false);
+            }
           }
           now=millis();
-          if(dirty||uint32_t(now-lastStatus)>=5000){if(!sendStatus(now)){connectionFailure(PH_STATUS_FAILED);lose(false);}}
+          if(mqtt.connected()&&(dirty||uint32_t(now-lastStatus)>=5000)){if(!sendStatus(now)){connectionFailure(PH_STATUS_FAILED);lose(false);}}
         }
       }
       vTaskDelay(pdMS_TO_TICKS(25));
@@ -196,11 +185,12 @@ public:
     snprintf(statusTopic,sizeof statusTopic,"suelo/rancho/%s/status",lower);
     snprintf(eventTopic,sizeof eventTopic,"suelo/rancho/%s/event",lower);
     snprintf(diagTopic,sizeof diagTopic,"suelo/rancho/%s/diag",lower);
+    snprintf(responseTopic,sizeof responseTopic,"suelo/rancho/%s/response",lower);
     snprintf(availTopic,sizeof availTopic,"suelo/rancho/%s/availability",lower);
-    snapshots=xQueueCreate(1,sizeof(Snapshot));requests=xQueueCreate(1,sizeof(Request));results=xQueueCreate(1,sizeof(Result));
-    if(snapshots&&requests&&results&&xTaskCreatePinnedToCore(entry,"awg-mqtt",8192,this,1,&task,1)==pdPASS)return true;
-    if(snapshots)vQueueDelete(snapshots);if(requests)vQueueDelete(requests);if(results)vQueueDelete(results);
-    snapshots=requests=results=nullptr;task=nullptr;memset(&cfg,0,sizeof cfg);return false;
+    snapshots=xQueueCreate(1,sizeof(Snapshot));requests=xQueueCreate(1,sizeof(Request));results=xQueueCreate(1,sizeof(Result));outputs=xQueueCreate(32,sizeof(Output));
+    if(snapshots&&requests&&results&&outputs&&xTaskCreatePinnedToCore(entry,"awg-mqtt",8192,this,1,&task,1)==pdPASS)return true;
+    if(snapshots)vQueueDelete(snapshots);if(requests)vQueueDelete(requests);if(results)vQueueDelete(results);if(outputs)vQueueDelete(outputs);
+    snapshots=requests=results=outputs=nullptr;task=nullptr;memset(&cfg,0,sizeof cfg);return false;
   }
   void off(){disabled.store(true);session.fetch_add(1);}
   void suspend(bool value){suspended.store(value);}
@@ -211,9 +201,16 @@ public:
     if(awgmqtt::dispatchable(millis(),r.at,r.session,session.load(),online.load()&&!disabled.load()&&!suspended.load(),blocked))return true;
     finish(r,false);return false;
   }
-  void finish(const Request& r,bool dispatched){if(results){Result result{r.cmd,dispatched,r.session};xQueueOverwrite(results,&result);}}
-  void status(){
-    Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT configured=%d enabled=%d online=%d stack_free=%lu phase=%s attempts=%lu mqtt_state=%d tls=%d\n",id,version,(unsigned long)build,int(active()),int(active()&&!disabled.load()),int(online.load()),(unsigned long)(task?uxTaskGetStackHighWaterMark(task):0),phaseName(phase.load()),(unsigned long)attempts.load(),lastMqttState.load(),lastTlsError.load());
+  void finish(const Request& r,bool dispatched){if(results){Result result{dispatched,r.session};xQueueOverwrite(results,&result);}}
+  // Called only by the AWG loop. MQTT publishing remains in the network worker.
+  void reply(const char* text,bool diagnostic){
+    if(!outputs||!text||!text[0])return;
+    Output o{};snprintf(o.text,sizeof o.text,"%s",text);o.session=session.load();o.diagnostic=diagnostic;
+    if(xQueueSend(outputs,&o,0)!=pdPASS)outputDropped.fetch_add(1);
+  }
+  void status(Print& out=Serial){
+    out.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT configured=%d enabled=%d online=%d stack_free=%lu phase=%s attempts=%lu mqtt_state=%d tls=%d\n",id,version,(unsigned long)build,int(active()),int(active()&&!disabled.load()),int(online.load()),(unsigned long)(task?uxTaskGetStackHighWaterMark(task):0),phaseName(phase.load()),(unsigned long)attempts.load(),lastMqttState.load(),lastTlsError.load());
+    out.printf("MQTT output_dropped=%lu\n",(unsigned long)outputDropped.load());
   }
 };
 }

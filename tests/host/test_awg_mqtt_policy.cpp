@@ -1,37 +1,33 @@
 #include "../../libraries/SueloCore/src/services/AwgMqttPolicy.h"
+#include "../../libraries/SueloCore/src/controllers/AwgWaterAccounting.h"
 #include <cassert>
 #include <cstdio>
 #include <string>
 using namespace suelo::awgmqtt;
-static Parsed p(const std::string& s){return parse(s.data(),s.size());}
+static bool p(const std::string& s){char out[COMMAND_CAPACITY]{};return parse(s.data(),s.size(),out,sizeof out);}
 int main(){
-  const std::string token="0123456789abcdef0123456789abcdef";
-  Gate g;g.issue(token.c_str(),100);
-  assert(p("status").cmd==STATUS&&p("diag").cmd==DIAG);
-  assert(p("ota status").cmd==OTA_STATUS);
-  assert(p("ota check").cmd==INVALID&&p("ota update").cmd==INVALID);
-  assert(p("ota check "+token).cmd==OTA_CHECK&&p("ota update "+token).cmd==OTA_UPDATE);
-  assert(p("zaf arm").cmd==INVALID);
-  assert(p("zaf power toggle "+token).cmd==INVALID);
-  assert(p("mqtt clear "+token).cmd==INVALID);
-  assert(p("auto on "+token+" ").cmd==INVALID);
-  assert(p("auto on "+token+"\n").cmd==INVALID);
-  assert(p("auto on "+std::string(32,'G')).cmd==INVALID);
-  assert(p(std::string("stop\0",5)+token).cmd==INVALID);
-  assert(p("stop "+token).cmd==STOP);
-  assert(p("start").cmd==INVALID&&p("reboot").cmd==INVALID&&p("reset").cmd==INVALID);
-  assert(p("start "+token).cmd==START&&p("reboot "+token).cmd==REBOOT&&p("reset "+token).cmd==RESET);
-  g.issue(token.c_str(),100);assert(g.consume(p("start "+token),101));assert(!g.consume(p("reset "+token),102));g.issue(token.c_str(),100);
-  assert(!g.consume(p("status"),101));
-  assert(g.consume(p("zaf arm "+token),101));
-  assert(!g.consume(p("zaf arm "+token),102));
-  g.issue(token.c_str(),100);assert(!g.consume(p("auto on "+token),120100));
-  g.issue(token.c_str(),UINT32_MAX-10);assert(g.consume(p("auto off "+token),20));
-  g.issue(token.c_str(),0);g.clear();assert(!g.consume(p("stop "+token),1));
+  char out[COMMAND_CAPACITY]{};
+  assert(parse("  stop  ",8,out,sizeof out)&&!strcmp(out,"stop"));
+  assert(p("status")&&p("diag")&&p("ota status")&&p("ota check")&&p("ota update"));
+  assert(p("zaf power toggle")&&p("mqtt clear")&&p("wifi ssid RANCH"));
+  assert(p("tare")&&p("water seed 23697")&&p("start")&&p("reset"));
+  assert(!p("")&&!p("  ")&&!p("stop\n")&&!p(std::string("stop\\0reset",10)));
+  assert(!p(std::string(COMMAND_CAPACITY,'A')));
   assert(dispatchable(100,99,3,3,true,false));
   assert(!dispatchable(2100,100,3,3,true,false));
   assert(!dispatchable(100,99,3,4,true,false));
   assert(!dispatchable(100,99,3,3,false,false));
   assert(!dispatchable(100,99,3,3,true,true));
-  puts("AWG MQTT policy PASS");
+  suelo::AwgWaterAccounting w{};
+  uint32_t produced=0,transferred=0;
+  assert(w.observe(23656,0,produced,transferred));
+  assert(!w.observe(-41,10000,produced,transferred));
+  assert(w.observe(-41,16000,produced,transferred));
+  assert(transferred==23697&&produced==0&&w.transferredMl==23697);
+  assert(!w.observe(-10,30000,produced,transferred));
+  assert(w.observe(-8,36000,produced,transferred));
+  assert(produced==33&&w.producedMl==33);
+  auto saved=w;saved.pendingGrams=INT32_MIN;saved.pendingAt=0;
+  assert(saved.valid()&&saved.transferredMl==23697&&saved.producedMl==33);
+  puts("AWG MQTT policy and water accounting PASS");
 }
