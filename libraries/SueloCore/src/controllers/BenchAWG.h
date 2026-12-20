@@ -330,7 +330,7 @@ private:
   uint8_t systemCode()const{return maintenance?1:failedMaintenance?2:bootPending?3:uint8_t(control.state);}
   const char* systemName()const{return maintenance?"OTA_MAINTENANCE":failedMaintenance?"OTA_FAILED":bootPending?"OTA_BOOT_VALIDATION":AutoAWGPolicy::name(control.state);}
   AwgWaterAccounting water{};
-  bool waterDirty=false,powerLast=false;
+  bool waterDirty=false,powerLast=false,hxWasBusy=false;
   uint32_t lastWaterPersist=0,lastWaterSample=0,powerRemainder=0,sessionWaterMl=0;
   struct RateWindow {
     uint32_t started=0,atMl=0;
@@ -361,6 +361,12 @@ private:
     return ok;
   }
   void serviceWaterAccounting(){
+    // Tare/calibration changes are measurement baselines, not water movements.
+    if(hx.busy()){hxWasBusy=true;return;}
+    if(hxWasBusy){
+      hxWasBusy=false;water.baselineGrams=INT32_MIN;water.pendingGrams=INT32_MIN;
+      water.pendingAt=0;waterDirty=true;
+    }
     uint32_t now=millis();
     if(hx.calibrated()&&hx.grams.fresh(6000)&&uint32_t(now-lastWaterSample)>=10000){
       lastWaterSample=now;
@@ -619,13 +625,13 @@ private:
     auto z=zaf.getStatus();bool known=z.valid&&z.powerKnown;
     const char* state=!known?"UNKNOWN":control.state==AutoAWGPolicy::FAULT?"FAULT":control.state==AutoAWGPolicy::DEFROST?"DEFROST":z.relayReported?"RUNNING":z.powerOn?"STANDBY":"OFF";
     const char* fan=!known?"N/A":!z.powerOn?"OFF":z.fanSpeed==0?"LOW":z.fanSpeed==1?"MEDIUM":z.fanSpeed==2?"HIGH":"N/A";
-    char exhaust[20],humidity[20],evap[20],hot[20],reservoir[20],r5[20],r1[20],r24[20];
+    char exhaust[20],humidity[20],evap[20],hot[20],reservoir[20],r5[20],r1[20],r24[20],water24[20];
     float stored=hx.calibrated()&&hx.grams.fresh(6000)?fmaxf(0.0f,hx.grams.value)/1000.0f:NAN;
     snprintf(out,cap,
       "%s | Firmware %s (build %lu)\n"
       "OPERATION\nState: %s | Compressor: %s | Fan: %s | Fault: %s\n"
       "ENVIRONMENT\nExhaust: %s C | RH: %s %%\nEvaporator: %s C | Compressor outlet: %s C\n"
-      "WATER\nReservoir: %s L | Session: %.3f L\nProduced: %.3f L | Transferred: %.3f L\n"
+      "WATER\nReservoir: %s L | Session: %.3f L\nProduced: %.3f L | Transferred: %.3f L\nLast completed 24h: %s L\n"
       "PRODUCTION RATE (last completed interval)\n5 min: %s L/h | 1 hour: %s L/h | 24 hours: %s L/h\n"
       "OPERATING TIME\nPowered: %.2f h | Compressor: %.2f h | This boot: %.2f h\n",
       diagDevice,firmwareVersion,(unsigned long)firmwareBuild,state,
@@ -636,6 +642,7 @@ private:
       readable(tmp.readings[1].fresh(6000)?corrected(tmp.readings[1],TemperatureOffsets::HOT):NAN,hot,sizeof hot),
       readable(stored,reservoir,sizeof reservoir,3),sessionWaterMl/1000.0f,
       water.producedMl/1000.0f,water.transferredMl/1000.0f,
+      readable(isfinite(rate24h.mlh)?rate24h.mlh*24.0f/1000.0f:NAN,water24,sizeof water24,3),
       readable(rate5m.mlh/1000.0f,r5,sizeof r5,3),
       readable(rate1h.mlh/1000.0f,r1,sizeof r1,3),
       readable(rate24h.mlh/1000.0f,r24,sizeof r24,3),
@@ -669,6 +676,7 @@ private:
     if(z.valid&&z.powerKnown&&z.powerOn&&z.fanSpeed>=0&&z.fanSpeed<=2)s.fanSpeed=z.fanSpeed;
     if(hx.calibrated()&&hx.grams.fresh(6000))s.reservoirMl=int32_t(lroundf(fmaxf(0.0f,hx.grams.value)));
     if(water.producedMl<=INT32_MAX)s.waterTotalMl=int32_t(water.producedMl);
+    if(isfinite(rate24h.mlh)&&rate24h.mlh>=0&&rate24h.mlh*24<=INT32_MAX)s.water24hMl=int32_t(lroundf(rate24h.mlh*24));
     if(water.transferredMl<=INT32_MAX)s.waterTransferredMl=int32_t(water.transferredMl);
     if(isfinite(rate5m.mlh))s.rate5mMlh=int32_t(lroundf(rate5m.mlh));
     if(isfinite(rate1h.mlh))s.rate1hMlh=int32_t(lroundf(rate1h.mlh));

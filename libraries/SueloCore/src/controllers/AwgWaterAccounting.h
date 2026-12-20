@@ -36,3 +36,4 @@ struct AwgWaterAccounting {
   }
   // Volatile observation state never forms part of the persisted record.
 };
+} // namespace suelo
