@@ -1,3 +1,6 @@
+> **SUP1 0.8.5 / 80501 source update (December 20, 2026):** USB and authenticated MQTT now share the same text command dispatcher; all commands use plain text without rotating tokens. Publish to `suelo/rancho/sup1/cmd` (QoS 1, retain OFF). Subscribe to `suelo/rancho/sup1/status` for a readable retained operational summary, `suelo/rancho/sup1/diag` for the full on-demand engineering report, `suelo/rancho/sup1/response` for other command responses in successive non-retained messages, and `/event` for significant transitions. Broker ACL must permit SUP1 to publish `/response`. `status` answers operational questions; `diag` reports sensor health, networking, relays, SD and OTA internals. `arm`, `disarm`, `reset awg1/awg2`, `policy`, `fault clear`, `health`, `lan`, `schedule sim`, `config`, `reboot`, `ota check/update/acknowledge`, and all other existing USB commands are accepted through MQTT with their existing hardware safety checks. Obsolete recovery tokens/preferences have been retired. PMON data is N/A unless explicitly SIMULATED; pressure remains uninstalled. Source candidate; compile and field status must be reported separately. This notice supersedes the historical SUP MQTT token instructions below.
+
+
 > **AWG 0.8.9 source candidate (December 20, 2026):** The original 0.8.7 instructions remain below for devices not yet updated. On 0.8.9, the full existing USB command text is accepted over authenticated MQTT on `suelo/rancho/{awg1|awg2}/cmd` without a rotating token. Subscribe to `/response` for commands, `/diag` for chunked engineering diagnostics, and `/status` for the human-readable operational report. New commands: `water status` and `water seed MILLILITERS` (manual standby, seeds historical production and transfer for that device). Disconnected-Zafro OTA is permitted; connected equipment checks remain. The implementation is **committed source, not installed or field-verified**. See [AWG_MQTT.md](AWG_MQTT.md).\n\n# SUELO — Firmware operator command reference
 
 Updated December 17, 2026. Source baseline: AWG1/AWG2 0.8.7 (80701), SUP1 0.8.3 (80301), HMI1 0.2.3 (20301), branch feature/awg-common. AWG 80701 compiled and initially bench operated; extended recovery logging validation pending. PMON is a scaffold, not an operational power monitor.
@@ -169,7 +172,7 @@ AWG peer writes require confirmed standby, recovery ready, disarmed native inter
 | `schedule 2` | Request both eligible AWGs. |
 | `schedule status` | Report desired count, selection, pending requests, power source and sensors. |
 | `schedule limits MIN_C MIN_RH SOC1 SOC2 SOLAR1_W SOLAR2_W` | Set RAM-only automatic demand thresholds. Temperature -40..60 °C, RH 0..100%, SOC thresholds 0..100% ordered, solar thresholds 0..100000 W ordered. |
-| `schedule sim SOC SOLAR_W LOAD_W` | USB-only simulated power inputs for current boot. SOC 0..100%, solar/load 0..100000 W. Explicitly simulated, not live measurements. |
+| `schedule sim SOC SOLAR_W LOAD_W` | USB/MQTT simulated power inputs for current boot. SOC 0..100%, solar/load 0..100000 W. Explicitly simulated, not live measurements. |
 | `schedule sim off` | Clear simulation; power readings unavailable in current implementation. |
 | `fan duty VALUE` | Earth-tube fan PWM: 0 or integer 50..100 percent. Manual command; no pressure feedback control. |
 | `fan status` | Site report including duty. |
@@ -198,21 +201,20 @@ Schedule settings and simulation are RAM-only. For independent AWG testing use s
 | `arm` | SUP | Arm hardwired reset outputs for current boot after startup guard, hardware/storage and resting-contact checks. Not AWG native arm. |
 | `disarm` | SUP | Disable reset authorization for current boot; active one-second pulse finishes. Does not erase persistent policy. |
 | `policy off`, `policy awg1`, `policy awg2`, `policy both` | SUP | Persist target authorization; local disarmed/no pulse required. Disables current remote authorization; may auto-enable on reboot according to policy. |
-| `policy status`, `fault status`, `recovery status` | SUP | Report reset policy, faults and remote recovery eligibility. |
+| `policy status`, `fault status` | SUP | Report reset policy and fault state. |
 | `remote on` | SUP | Enable remote reset for current boot; requires armed, broker configured, allowed target, healthy storage/contact state. |
 | `remote off` | SUP | Revoke remote authorization/tokens and pending automatic authorization; does not stop AWGs. |
 | `maintenance on`, `maintenance off` | SUP | Set maintenance flag for current boot; disarmed/no pulse. Invalidates token. |
 | `fault clear` | SUP | Clear reset feedback fault only with healthy hardware/storage and resting contacts; policy becomes OFF, requalify before enabling. |
-| `recovery on`, `recovery off` | SUP | Persist remote recovery authorization preference; disarmed, remote disabled, no pulse or OTA. Not autonomous compressor recovery or automatic watchdog reset. |
 | `watchdog status` | SUP | Legacy watchdog/health diagnostics. |
 | `watchdog off` | SUP | Disable legacy watchdog option. |
 | `watchdog on` | SUP | Retired; reports automatic reset retired, does not enable it. |
 
 ### `reset awg1` / `reset awg2` — hardwired ESP reset
 
-Use only for deliberate maintenance/recovery. This is a pulse to the AWG EN pin, not a normal stop/start. Check target authorization (policy status), arm, resting relay contacts, no active pulse, cooldown and fault/storage state. For remote use also remote on and current token. Prefer orderly AWG stop when available.
+Use only for deliberate maintenance/recovery. This is a pulse to the AWG EN pin, not a normal stop/start. Check target authorization (policy status), arm, resting relay contacts, no active pulse, cooldown and fault/storage state. The 0.8.5 MQTT command uses exactly `reset awg1` or `reset awg2`, without a token, and the same relay/policy guards as USB. Prefer orderly AWG stop when available.
 
-Sequence: validate target and pulse blockers → invalidate token → persist in-flight reset → mark target health verification → energize selected reset output for 1000 ms → release and verify contacts → observe target boot/health. No automatic follow-on reset. Inspect health status, fault status and diag. A reset does not automatically restore AWG production. Do not repeat blindly if contacts or target boot are unconfirmed.
+Sequence: validate target and pulse blockers → persist in-flight reset → mark target health verification → energize selected reset output for 1000 ms → release and verify contacts → observe target boot/health. No automatic follow-on reset. Inspect health status, fault status and diag. A reset does not automatically restore AWG production. Do not repeat blindly if contacts or target boot are unconfirmed.
 
 ## 9. SD logging and synchronization
 
@@ -299,7 +301,7 @@ Publish to suelo/rancho/DEVICE/cmd (lowercase device), QoS 1, retain OFF. Read s
 
 AWG read-only exact commands: status, diag, version, memory, zaf status, auto status, ota status. Token-required commands: zaf arm, zaf power on, zaf power off, auto on, auto off, stop, ota check, ota update, start, reboot, reset. Append one space and current 32-character lowercase hexadecimal token. Single use, 120 s lifetime; stale/session-invalid requests rejected. All local guards still apply. For example start TOKEN. No remote calibration, arbitrary native fan/mode or credential configuration.
 
-SUP read-only: diag, status, version, memory, ota status, fault status, policy status, recovery status, health status, watchdog status; site handler also accepts fan/sensors/schedule/sd status. Site commands fan duty, sd on/off, schedule off/0/1/2/auto/limits use same handler remotely; simulation USB only. Remote disarm is available without reset token and applies to current boot. Remote reset awg1 TOKEN / reset awg2 TOKEN requires armed/remote enabled, target policy, current reset token and pulse guards. Remote reboot TOKEN requires maintenance, policy OFF, disarmed, no fault/pulse/staged config and valid maintenance token. Remote policy off TOKEN, policy awg2 TOKEN and fault clear TOKEN use separate recovery token and eligibility guards; AWG1/both authorization local only. OTA check/update supported; acknowledge local only. Verify exact token availability in current status; never reuse tokens.
+SUP 0.8.5: all USB commands are available over authenticated MQTT with identical plain-text syntax, without tokens. Use `status` for the readable operational summary, `diag` for complete engineering diagnostics, and `help` for available commands. Responses are chunked on `/response` and `/diag`; MQTT `/status` remains retained. Examples: `fan duty 50`, `schedule 1`, `schedule sim 65 500 150` (explicit simulation), `policy both`, `arm`, `reset awg2`, `ota update`, and `ota acknowledge`. Relay pulses retain the existing hardware feedback, persisted in-flight state, target authorization, cooldown and native shutdown behavior. No commands are retained.
 
 HMI accepts only diag, ota status, ota check, ota update on its own command topic. No equipment commands.
 

@@ -58,28 +58,76 @@ public:
   s.temp10=tenth(value(plenum.temperature));s.rh10=tenth(value(plenum.humidity));s.earthIn10=tenth(value(earth.readings[3]));s.earth60_10=tenth(value(earth.readings[4]));s.earth120_10=tenth(value(earth.readings[5]));s.fanDuty=fanOK?int32_t(fan.duty()):suelo::lanproto::MISSING;s.scheduleMode=mode;s.desiredAwgs=desired;
   if(h.fresh(0,millis())&&h.fresh(1,millis()))s.runningAwgs=int(h.t[0].production==suphealth::Production::ON)+int(h.t[1].production==suphealth::Production::ON);
  }
- void report(const suphealth::Monitor& h)const{char b[480];fields(b,sizeof b,h);Serial.println(b);}
- bool command(const String& s,bool remote,const suphealth::Monitor& h){
-  if(s=="fan status"||s=="sensors status"||s=="schedule status"||s=="sd status"){report(h);return true;}
-  if(s=="sensors inventory"){if(!remote)earth.printInventory(Serial);return true;}
-  if(s.startsWith("fan duty ")){unsigned n;char extra;if(sscanf(s.c_str(),"fan duty %u %c",&n,&extra)==1&&(n==0||(n>=50&&n<=100)))Serial.println(duty(n)?"FAN OK":"FAN FAILED");else Serial.println("FAN_REJECT use 0 or 50..100");return true;}
-  if(s=="sd on"||s=="sd off"){sdEnabled=s.endsWith("on");Serial.println(sdEnabled?"SD logging ON":"SD logging OFF");return true;}
-  if(s=="schedule off"){mode=-1;desired=0;plan=pending=0;Serial.println("SCHEDULE disabled; AWGs left unchanged");return true;}
+ static const char* reading(float v,char* text,size_t cap){
+  if(!isfinite(v))return "N/A";
+  snprintf(text,cap,"%.1f",double(v));return text;
+ }
+ void operational(Print& out,const suphealth::Monitor& h)const{
+  const float t=value(plenum.temperature),rh=value(plenum.humidity);
+  float dew=NAN;
+  if(isfinite(t)&&isfinite(rh)&&rh>0&&rh<=100){
+   const float gamma=logf(rh/100.0f)+17.62f*t/(243.12f+t);
+   dew=243.12f*gamma/(17.62f-gamma);
+  }
+  char tBuf[20],rhBuf[20],dewBuf[20],inBuf[20],s60Buf[20],s120Buf[20],deltaBuf[20],socBuf[20],solarBuf[20],loadBuf[20];
+  const float inlet=value(earth.readings[3]),outlet=value(earth.readings[5]);
+  const char* scheduleMode=mode<0?"OFF":mode==3?"AUTO":"FIXED";
+  const char* why=mode<0?"Disabled":mode==3&&!sim?"No PMON data (simulation off)":mode==3&&!limitsSet?"Limits unset":pending?"Waiting for AWG requests":"Requests sent";
+  out.printf("PLENUM\nTemperature: %s C | RH: %s %% | Dew point: %s C\n",
+       reading(t,tBuf,sizeof tBuf),reading(rh,rhBuf,sizeof rhBuf),reading(dew,dewBuf,sizeof dewBuf));
+  out.printf("EARTH TUBES\nInlet: %s C | 60 ft: %s C | 120 ft: %s C | Delta (in - 120 ft): %s C\n",
+       reading(inlet,inBuf,sizeof inBuf),reading(value(earth.readings[4]),s60Buf,sizeof s60Buf),reading(outlet,s120Buf,sizeof s120Buf),
+       reading(isfinite(inlet)&&isfinite(outlet)?inlet-outlet:NAN,deltaBuf,sizeof deltaBuf));
+  out.printf("AIRFLOW\nEarth-tube fan: %s | Pressure: N/A (sensor not installed)\n",
+       fanOK?(fan.duty()?"ON":"OFF"):"UNAVAILABLE");
+  if(fanOK)out.printf("Fan PWM duty: %u %%\n",fan.duty());
+  out.printf("POWER\nSource: %s | SOC: %s %% | Solar: %s W | Load: %s W\n",
+       sim?"SIMULATED":"N/A (PMON unavailable)",reading(sim?soc:NAN,socBuf,sizeof socBuf),
+       reading(sim?solar:NAN,solarBuf,sizeof solarBuf),reading(sim?load:NAN,loadBuf,sizeof loadBuf));
+  out.printf("SCHEDULING\nMode: %s | Desired: %u AWGs | Selected: %u | Pending requests: %u\nReason: %s\n",
+       scheduleMode,desired,unsigned(bool(plan&1)+bool(plan&2)),unsigned(bool(pending&1)+bool(pending&2)),why);
+  out.printf("AWG1: %s | AWG2: %s\n",state(h,0),state(h,1));
+ }
+ void diagnostics(Print& out)const{
+  const auto sensor=[&](const char* label,const suelo::Reading& r){
+    const uint32_t age=r.health.ok?uint32_t(millis()-r.health.lastGood):UINT32_MAX;
+    out.printf("SENSOR %s valid=%d fresh=%d ok=%lu fail=%lu age_ms=%lu raw_value=%.3f\n",
+      label,r.health.valid,r.fresh(10000),(unsigned long)r.health.ok,
+      (unsigned long)r.health.fail,(unsigned long)age,double(r.value));
+  };
+  sensor("plenum_temperature",plenum.temperature);
+  sensor("plenum_humidity",plenum.humidity);
+  const char* roles[]={"earth_0","earth_1","earth_2","earth_in","earth_60ft","earth_120ft"};
+  for(unsigned i=0;i<6;i++)sensor(roles[i],earth.readings[i]);
+  out.printf("SITE_HW sht_sda=%d sht_scl=%d earth_pin=%d fan_pin=%d fan_initialized=%d fan_duty=%u\n",
+    SHT_SDA,SHT_SCL,EARTH_PIN,FAN_PIN,fanOK,fanOK?fan.duty():0);
+  out.printf("SITE_SD enabled=%d healthy=%d successes=%lu errors=%lu\n",
+    sdEnabled,sd.health.valid,(unsigned long)sd.health.ok,(unsigned long)sd.health.fail);
+  out.printf("SITE_SCHEDULE mode=%d limits_set=%d sim=%d min_c=%.2f min_rh=%.2f soc1=%.2f soc2=%.2f solar1_w=%.2f solar2_w=%.2f desired=%u plan_mask=%u pending_mask=%u last_start_ms=%lu\n",
+    mode,limitsSet,sim,double(minT),double(minRH),double(soc1),double(soc2),
+    double(solar1),double(solar2),desired,unsigned(plan),unsigned(pending),(unsigned long)lastStart);
+ }
+ void report(const suphealth::Monitor& h,Print& out=Serial)const{char b[480];fields(b,sizeof b,h);out.println(b);}
+ bool command(const String& s,const suphealth::Monitor& h,Print& out=Serial){
+  if(s=="fan status"||s=="sensors status"||s=="schedule status"||s=="sd status"){report(h,out);return true;}
+  if(s=="sensors inventory"){earth.printInventory(out);return true;}
+  if(s.startsWith("fan duty ")){unsigned n;char extra;if(sscanf(s.c_str(),"fan duty %u %c",&n,&extra)==1&&(n==0||(n>=50&&n<=100)))out.println(duty(n)?"FAN OK":"FAN FAILED");else out.println("FAN_REJECT use 0 or 50..100");return true;}
+  if(s=="sd on"||s=="sd off"){sdEnabled=s.endsWith("on");out.println(sdEnabled?"SD logging ON":"SD logging OFF");return true;}
+  if(s=="schedule off"){mode=-1;desired=0;plan=pending=0;out.println("SCHEDULE disabled; AWGs left unchanged");return true;}
   if(s=="schedule 0"||s=="schedule 1"||s=="schedule 2"||s=="schedule auto"){
-   if(s.endsWith("auto")&&!limitsSet){Serial.println("SCHEDULE_REJECT configure limits first");return true;}
-   mode=s.endsWith("auto")?3:s.endsWith("0")?0:s.endsWith("1")?1:2;pending=3;Serial.println("SCHEDULE accepted; see status");return true;
+   if(s.endsWith("auto")&&!limitsSet){out.println("SCHEDULE_REJECT configure limits first");return true;}
+   mode=s.endsWith("auto")?3:s.endsWith("0")?0:s.endsWith("1")?1:2;pending=3;out.println("SCHEDULE accepted; see status");return true;
   }
   if(s.startsWith("schedule limits ")){
    float t,r,a,b,c,d;char extra;
-   if(sscanf(s.c_str(),"schedule limits %f %f %f %f %f %f %c",&t,&r,&a,&b,&c,&d,&extra)==6&&isfinite(t)&&isfinite(r)&&isfinite(a)&&isfinite(b)&&isfinite(c)&&isfinite(d)&&t>=-40&&t<=60&&r>=0&&r<=100&&a>=0&&b>=a&&b<=100&&c>=0&&d>=c&&d<=100000){minT=t;minRH=r;soc1=a;soc2=b;solar1=c;solar2=d;limitsSet=true;Serial.println("SCHEDULE limits set for this boot");}
-   else Serial.println("SCHEDULE_REJECT limits MIN_C MIN_RH SOC1 SOC2 SOLAR1_W SOLAR2_W");
+   if(sscanf(s.c_str(),"schedule limits %f %f %f %f %f %f %c",&t,&r,&a,&b,&c,&d,&extra)==6&&isfinite(t)&&isfinite(r)&&isfinite(a)&&isfinite(b)&&isfinite(c)&&isfinite(d)&&t>=-40&&t<=60&&r>=0&&r<=100&&a>=0&&b>=a&&b<=100&&c>=0&&d>=c&&d<=100000){minT=t;minRH=r;soc1=a;soc2=b;solar1=c;solar2=d;limitsSet=true;out.println("SCHEDULE limits set for this boot");}
+   else out.println("SCHEDULE_REJECT limits MIN_C MIN_RH SOC1 SOC2 SOLAR1_W SOLAR2_W");
    return true;
   }
   if(s.startsWith("schedule sim ")){
-   if(remote){Serial.println("SIM local USB only");return true;}
    if(s=="schedule sim off"){sim=false;soc=solar=load=NAN;return true;}
-   float a,b,c;char extra;if(sscanf(s.c_str(),"schedule sim %f %f %f %c",&a,&b,&c,&extra)==3&&isfinite(a)&&isfinite(b)&&isfinite(c)&&a>=0&&a<=100&&b>=0&&c>=0&&b<=100000&&c<=100000){sim=true;soc=a;solar=b;load=c;Serial.println("SIM power inputs active for this boot");}
-   else Serial.println("SIM_REJECT use schedule sim SOC SOLAR_W LOAD_W");return true;
+   float a,b,c;char extra;if(sscanf(s.c_str(),"schedule sim %f %f %f %c",&a,&b,&c,&extra)==3&&isfinite(a)&&isfinite(b)&&isfinite(c)&&a>=0&&a<=100&&b>=0&&c>=0&&b<=100000&&c<=100000){sim=true;soc=a;solar=b;load=c;out.println("SIM power inputs active for this boot");}
+   else out.println("SIM_REJECT use schedule sim SOC SOLAR_W LOAD_W");return true;
   }
   return false;
  }
