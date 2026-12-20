@@ -42,7 +42,7 @@ struct CommandChallenge {
  }
 };
 constexpr int32_t MISSING=INT32_MIN;
-struct Sample {uint32_t at=0;bool valid=false,standby=false,fault=false,equipmentKnown=false;int32_t temp10=MISSING,rh10=MISSING,hxGrams=MISSING,outlet10=MISSING,outletRh10=MISSING,dew10=MISSING,evap10=MISSING,comp10=MISSING,earth10=MISSING,rssi=MISSING; bool supArmed=false,supRemote=false,supWatchdog=false,supCountsValid=false; uint8_t supMask=0; uint32_t supResets[2]={},supAge[2]={UINT32_MAX,UINT32_MAX}; uint8_t supHealth[2]={0,0};Production production=Production::LEGACY;uint32_t operatingSeconds=0;};
+struct Sample {uint32_t at=0;bool valid=false,standby=false,fault=false,equipmentKnown=false;int32_t temp10=MISSING,rh10=MISSING,hxGrams=MISSING,outlet10=MISSING,outletRh10=MISSING,dew10=MISSING,evap10=MISSING,comp10=MISSING,earth10=MISSING,rssi=MISSING; bool supArmed=false,supRemote=false,supWatchdog=false,supCountsValid=false; uint8_t supMask=0; uint32_t supResets[2]={},supAge[2]={UINT32_MAX,UINT32_MAX}; uint8_t supHealth[2]={0,0};Production production=Production::LEGACY;uint32_t operatingSeconds=0; const char* displayState=nullptr; int32_t earthIn10=MISSING,earth60_10=MISSING,earth120_10=MISSING,fanDuty=MISSING,scheduleMode=MISSING,desiredAwgs=MISSING,runningAwgs=MISSING;};
 inline bool fresh(const Sample& s,uint32_t now){return s.valid&&uint32_t(now-s.at)<=3000;}
 inline const char* healthState(const Sample& s,uint32_t now){return fresh(s,now)&&s.equipmentKnown&&s.standby&&!s.fault?"OK":"BUSY";}
 inline bool healthBody(char* out,size_t cap,const char* id,const char* nonce,const char* boot,uint32_t up,const Sample& s,uint32_t now){
@@ -56,10 +56,13 @@ inline bool hmiBody(char* out,size_t cap,const char* id,const char* nonce,const 
   if(!fresh(s,now))return false;
   int n=snprintf(out,cap,"HMIT1 R SUP1 %s device=SUP1 version=%s build=%lu uptime_s=%lu armed=%d remote=%d mask=%u fault=%d hb1=%u hb2=%u hb_age1_ms=%lu hb_age2_ms=%lu watchdog=%d",nonce,version,(unsigned long)build,(unsigned long)up,s.supArmed,s.supRemote,unsigned(s.supMask),s.fault,unsigned(s.supHealth[0]),unsigned(s.supHealth[1]),(unsigned long)s.supAge[0],(unsigned long)s.supAge[1],s.supWatchdog);
   if(n<=0||size_t(n)>=cap)return false;
-  if(s.supCountsValid){int x=snprintf(out+n,cap-n," lifetime_awg1=%lu lifetime_awg2=%lu",(unsigned long)s.supResets[0],(unsigned long)s.supResets[1]);if(x<0||size_t(x)>=cap-size_t(n))return false;}
+  if(s.supCountsValid){int x=snprintf(out+n,cap-n," lifetime_awg1=%lu lifetime_awg2=%lu",(unsigned long)s.supResets[0],(unsigned long)s.supResets[1]);if(x<0||size_t(x)>=cap-size_t(n))return false;n+=x;}
+  struct Metric {const char* key;int32_t value;};
+  const Metric fields[]={{"plenum_c10",s.temp10},{"plenum_rh10",s.rh10},{"earth_in_c10",s.earthIn10},{"earth60_c10",s.earth60_10},{"earth120_c10",s.earth120_10},{"fan_duty",s.fanDuty},{"schedule",s.scheduleMode},{"desired",s.desiredAwgs},{"running_count",s.runningAwgs}};
+  for(const auto& m:fields){if(m.value==MISSING)continue;int x=snprintf(out+n,cap-n," %s=%ld",m.key,(long)m.value);if(x<0||size_t(x)>=cap-size_t(n))return false;n+=x;}
   return true;
  }
- bool f=fresh(s,now);const char* state=!f?"UNKNOWN":s.fault?"FAULT":!s.equipmentKnown?"UNKNOWN":s.standby?"STANDBY":"BUSY";
+ bool f=fresh(s,now);const char* state=!f?"UNKNOWN":s.fault?"FAULT":!s.equipmentKnown?"UNKNOWN":s.displayState?s.displayState:s.standby?"STANDBY":"BUSY";
  int n=snprintf(out,cap,"HMIT1 R %s %s device=%s version=%s build=%lu uptime_s=%lu schema=1 state=%s",id,nonce,id,version,(unsigned long)build,(unsigned long)up,state);
  if(n<0||size_t(n)>=cap)return false;
  if(f&&s.temp10>=-600&&s.temp10<=1000){int x=snprintf(out+n,cap-n," temp_c10=%ld",(long)s.temp10);if(x<0||size_t(x)>=cap-size_t(n))return false;n+=x;}

@@ -517,6 +517,11 @@ private:
     s.equipmentKnown=z.valid&&z.powerKnown;
     s.fault=failedMaintenance||recovery.state==RecoveryInhibit::FAILED||control.state==AutoAWGPolicy::FAULT||zaf.txMuted();
     s.production=productionState();s.operatingSeconds=operatingSeconds;
+    if(control.state==AutoAWGPolicy::DEFROST)s.displayState="DEFROST";
+    else if(s.production==lanproto::Production::ON)s.displayState="RUNNING";
+    else if(s.production==lanproto::Production::STANDBY)s.displayState="STANDBY";
+    else if(s.production==lanproto::Production::READY||s.production==lanproto::Production::OFF)s.displayState="OFF";
+    else s.displayState="UNKNOWN";
     s.standby=!startPowerPending&&!stopPending&&standbyIdle()&&recovery.ready()&&!maintenance&&!bootPending&&!failedMaintenance&&!control.owned()&&!autoEnablePending&&!hx.busy()&&!zaf.isArmed();
     if(hx.calibrated()&&hx.grams.fresh(6000)){float g=hx.grams.value;if(isfinite(g)&&g>=-1000000&&g<=1000000)s.hxGrams=int32_t(lroundf(g));}
     auto temp=[&](const Reading& r,unsigned ch)->int32_t {if(!r.fresh(6000))return lanproto::MISSING;float v=corrected(r,ch);return isfinite(v)&&v>=-100&&v<=150?int32_t(lroundf(v*10)):lanproto::MISSING;};

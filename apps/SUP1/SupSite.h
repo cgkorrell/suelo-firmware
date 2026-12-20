@@ -9,6 +9,7 @@
 #include <drivers/SDCardDriver.h>
 #include <services/HttpsTransport.h>
 #include "SupHealth.h"
+#include <services/LanTelemetryProtocol.h>
 #include "SupSchedule.h"
 namespace supsite {
 constexpr int EARTH_PIN=4,FAN_PIN=21,SHT_SDA=17,SHT_SCL=16,SD_CS=22,SD_CLK=18,SD_MOSI=23,SD_MISO=19;
@@ -51,6 +52,11 @@ public:
  void fields(char* out,size_t cap,const suphealth::Monitor& h)const{
   snprintf(out,cap,"plenum_c=%.2f plenum_rh=%.2f earth_in_c=%.2f earth60_c=%.2f earth120_c=%.2f pressure_pa=NA fan_duty=%u fan_ok=%d sd_enabled=%d sd_ok=%d sd_ok_count=%lu sd_errors=%lu power_source=%s soc=%.1f solar_w=%.1f load_w=%.1f schedule=%d limits=%d desired=%u selected=%u pending=%u awg1=%s awg2=%s",
     value(plenum.temperature),value(plenum.humidity),value(earth.readings[3]),value(earth.readings[4]),value(earth.readings[5]),fanOK?fan.duty():0,fanOK,sdEnabled,sd.health.valid,(unsigned long)sd.health.ok,(unsigned long)sd.health.fail,sim?"SIM":"NONE",soc,solar,load,mode,limitsSet,desired,unsigned(plan),unsigned(pending),state(h,0),state(h,1));
+ }
+ void telemetry(suelo::lanproto::Sample& s,const suphealth::Monitor& h)const{
+  auto tenth=[](float v)->int32_t{return isfinite(v)?int32_t(lroundf(v*10)):suelo::lanproto::MISSING;};
+  s.temp10=tenth(value(plenum.temperature));s.rh10=tenth(value(plenum.humidity));s.earthIn10=tenth(value(earth.readings[3]));s.earth60_10=tenth(value(earth.readings[4]));s.earth120_10=tenth(value(earth.readings[5]));s.fanDuty=fanOK?int32_t(fan.duty()):suelo::lanproto::MISSING;s.scheduleMode=mode;s.desiredAwgs=desired;
+  if(h.fresh(0,millis())&&h.fresh(1,millis()))s.runningAwgs=int(h.t[0].production==suphealth::Production::ON)+int(h.t[1].production==suphealth::Production::ON);
  }
  void report(const suphealth::Monitor& h)const{char b[480];fields(b,sizeof b,h);Serial.println(b);}
  bool command(const String& s,bool remote,const suphealth::Monitor& h){

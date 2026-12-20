@@ -439,6 +439,7 @@ void publishHmiLan(){
   for(int i=0;i<2;i++){const auto& t=health.t[i];s.supResets[i]=policy.counts[i];bool fresh=health.fresh(i,now);s.supAge[i]=t.seen?uint32_t(now-t.received):UINT32_MAX;
     // 0 unconfigured, 1 waiting/stale, 2 fresh OK, 3 fresh BUSY, 4 fresh RESTART_SAFE.
     s.supHealth[i]=!t.configured?0:!fresh?1:t.state==suphealth::HealthState::OK?2:t.state==suphealth::HealthState::BUSY?3:t.state==suphealth::HealthState::RESTART_SAFE?4:1;}
+  site.telemetry(s,health);
   hmiLan.publish(s);
 }
 void disarmForBoot() {

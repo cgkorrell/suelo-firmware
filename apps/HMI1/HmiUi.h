@@ -3,7 +3,7 @@
 namespace hmi {
 enum Page {HOME,WATER,POWER,EVENTS,SYSTEM,AWG1_DETAIL,AWG2_DETAIL,SUP_DETAIL};
 enum class Link {UNCONFIGURED,WAITING,FRESH,STALE,OFFLINE};
-enum class Tone {NEUTRAL,GOOD,WARN,BAD};
+enum class Tone {NEUTRAL,GOOD,WARN,BAD,CYCLE};
 inline Link linkState(bool configured,bool wifi,bool fresh,bool ever,bool offline){
  if(fresh)return Link::FRESH;
  if(!configured)return Link::UNCONFIGURED;
@@ -12,7 +12,9 @@ inline Link linkState(bool configured,bool wifi,bool fresh,bool ever,bool offlin
 }
 inline Tone equipmentTone(const char* state){
  if(!strcmp(state,"FAULT"))return Tone::BAD;
- if(!strcmp(state,"OK")||!strcmp(state,"STANDBY")||!strcmp(state,"PRODUCING")||!strcmp(state,"RUNNING")||!strcmp(state,"ARMED")||!strcmp(state,"CHARGING")||!strcmp(state,"DISCHARGING"))return Tone::GOOD;
+ if(!strcmp(state,"DEFROST"))return Tone::CYCLE;
+ if(!strcmp(state,"OFF")||!strcmp(state,"OFFLINE"))return Tone::NEUTRAL;
+ if(!strcmp(state,"OK")||!strcmp(state,"PRODUCING")||!strcmp(state,"RUNNING")||!strcmp(state,"ARMED")||!strcmp(state,"CHARGING")||!strcmp(state,"DISCHARGING"))return Tone::GOOD;
  return Tone::WARN;
 }
 inline int navPage(int page){return page>=AWG1_DETAIL?HOME:page;}
