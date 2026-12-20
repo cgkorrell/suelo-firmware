@@ -212,7 +212,7 @@ Schedule settings and simulation are RAM-only. For independent AWG testing use s
 
 ### `reset awg1` / `reset awg2` — hardwired ESP reset
 
-Use only for deliberate maintenance/recovery. This is a pulse to the AWG EN pin, not a normal stop/start. Check target authorization (policy status), arm, resting relay contacts, no active pulse, cooldown and fault/storage state. The 0.8.5 MQTT command uses exactly `reset awg1` or `reset awg2`, without a token, and the same relay/policy guards as USB. Prefer orderly AWG stop when available.
+Use only for deliberate maintenance/recovery. This is a pulse to the AWG EN pin, not a normal stop/start. Check target authorization (policy status), arm, resting relay contacts, no active pulse, cooldown and fault/storage state. The 0.8.5 MQTT command uses exactly `reset awg1` or `reset awg2`, without a token; `remote on` must be enabled for remote relay pulses. The same relay/policy guards as USB still apply. Prefer orderly AWG stop when available.
 
 Sequence: validate target and pulse blockers → persist in-flight reset → mark target health verification → energize selected reset output for 1000 ms → release and verify contacts → observe target boot/health. No automatic follow-on reset. Inspect health status, fault status and diag. A reset does not automatically restore AWG production. Do not repeat blindly if contacts or target boot are unconfirmed.
 
@@ -301,7 +301,7 @@ Publish to suelo/rancho/DEVICE/cmd (lowercase device), QoS 1, retain OFF. Read s
 
 AWG read-only exact commands: status, diag, version, memory, zaf status, auto status, ota status. Token-required commands: zaf arm, zaf power on, zaf power off, auto on, auto off, stop, ota check, ota update, start, reboot, reset. Append one space and current 32-character lowercase hexadecimal token. Single use, 120 s lifetime; stale/session-invalid requests rejected. All local guards still apply. For example start TOKEN. No remote calibration, arbitrary native fan/mode or credential configuration.
 
-SUP 0.8.5: all USB commands are available over authenticated MQTT with identical plain-text syntax, without tokens. Use `status` for the readable operational summary, `diag` for complete engineering diagnostics, and `help` for available commands. Responses are chunked on `/response` and `/diag`; MQTT `/status` remains retained. Examples: `fan duty 50`, `schedule 1`, `schedule sim 65 500 150` (explicit simulation), `policy both`, `arm`, `reset awg2`, `ota update`, and `ota acknowledge`. Relay pulses retain the existing hardware feedback, persisted in-flight state, target authorization, cooldown and native shutdown behavior. No commands are retained.
+SUP 0.8.5: all USB commands are available over authenticated MQTT with identical plain-text syntax, without tokens. Use `status` for the readable operational summary, `diag` for complete engineering diagnostics, and `help` for available commands. Responses are chunked on `/response` and `/diag`; MQTT `/status` remains retained. Examples: `fan duty 50`, `schedule 1`, `schedule sim 65 500 150` (explicit simulation), `policy both`, `arm`, `reset awg2`, `ota update`, and `ota acknowledge`. Remote reset pulses additionally require `remote on` (after `arm`), preserving the meaning of `remote off`; relay pulses retain the existing hardware feedback, persisted in-flight state, target authorization and cooldown. No commands are retained.
 
 HMI accepts only diag, ota status, ota check, ota update on its own command topic. No equipment commands.
 

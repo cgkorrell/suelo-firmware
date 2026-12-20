@@ -506,7 +506,11 @@ void serialCommand(const String& s) {
     if(!armed || !brokerConfigured() || !policy.mask || !storageOK || feedbackFault) { console.println("REMOTE_REJECT arm, configure MQTT and set target policy first"); return; }
     remoteEnabled=true; statusDirty=true; console.println("REMOTE ON for this boot"); return;
   }
-  if(s=="reset awg1" || s=="reset awg2") { startPulse(s.endsWith("1")?0:1,commandFromMqtt?"MQTT":"USB"); return; }
+  if(s=="reset awg1" || s=="reset awg2") {
+    // Preserve the existing "remote off" behavior for remote hardwired resets.
+    if(commandFromMqtt&&!remoteEnabled){console.println("RESET_REJECT remote off; send arm then remote on");return;}
+    startPulse(s.endsWith("1")?0:1,commandFromMqtt?"MQTT":"USB");return;
+  }
   if(armed || pulseChannel>=0) { console.println("CONFIG/REBOOT requires disarm and no active pulse"); return; }
   const int requestedMask=supcmd::policyMask(s.c_str());
   if(requestedMask>=0) {
