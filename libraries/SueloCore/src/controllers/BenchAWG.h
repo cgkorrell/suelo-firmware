@@ -37,12 +37,13 @@ class BenchAWG {
   class CommandConsole : public Print {
     AwgMqttService* bridge=nullptr;
     bool capturing=false,diagnostic=false;
-    char buffer[210]{};
+    char buffer[360]{};
     size_t used=0;
     void send(){
       if(!used)return;
       buffer[used]=0;
-      if(bridge&&capturing)bridge->reply(buffer,diagnostic);
+      if(bridge&&capturing&&!bridge->reply(buffer,diagnostic))
+        Serial.println("MQTT_REPLY_OVERFLOW: check mqtt status; incomplete command output");
       used=0;buffer[0]=0;
     }
   public:
@@ -123,7 +124,12 @@ public:
     publishLan();publishMqtt();
     if(!maintenance&&!bootPending&&sheets.samplingEnabled()&&millis()-lastCloud>=60000){lastCloud=millis();cloudSample(false);}
     if(diagPeriodic&&!diagStep&&millis()-lastDiag>=300000)diagStep=1;
-    if(diagStep){serviceDiag();if(!diagStep&&console.active())console.finish();return;}
+    if(diagStep){
+      // Each diagnostics stage is bounded; leave room for the whole stage before
+      // printing. This is nonblocking, preserving the native heartbeat.
+      if(console.active()&&mqtt&&mqtt->responseSpaces()<7)return;
+      serviceDiag();if(!diagStep&&console.active())console.finish();return;
+    }
     if(telemetry&&millis()-lastPrint>=serialIntervalMs){lastPrint=millis();report();}
   }
 private:

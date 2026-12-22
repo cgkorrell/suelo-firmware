@@ -23,7 +23,7 @@ public:
 private:
   struct Credentials {char user[96]{},pass[128]{};};
   struct Result {bool dispatched;uint32_t session;};
-  struct Output {char text[224]{};bool diagnostic=false;};
+  struct Output {char text[384]{};bool diagnostic=false;};
   Credentials cfg{};
   char id[8]{},version[32]{},ns[16]{},clientId[24]{};
   char cmdTopic[64]{},statusTopic[64]{},eventTopic[64]{},diagTopic[64]{},responseTopic[64]{},availTopic[64]{};
@@ -109,7 +109,7 @@ private:
     tls.setCACert(AWG_BROKER_CA);tls.setHandshakeTimeout(8);
     mqtt.setServer(HOST,8883);mqtt.setKeepAlive(30);mqtt.setSocketTimeout(5);
     mqtt.setCallback([this](char* topic,uint8_t* bytes,unsigned n){onMessage(topic,bytes,n);});
-    if(!mqtt.setBufferSize(1536)){disabled.store(true);Serial.println("AWG MQTT buffer unavailable; control unaffected");}
+    if(!mqtt.setBufferSize(1024)){disabled.store(true);Serial.println("AWG MQTT buffer unavailable; control unaffected");}
     for(;;){
       xQueuePeek(snapshots,&latest,0);
       uint32_t now=millis();
@@ -187,7 +187,7 @@ public:
     snprintf(diagTopic,sizeof diagTopic,"suelo/rancho/%s/diag",lower);
     snprintf(responseTopic,sizeof responseTopic,"suelo/rancho/%s/response",lower);
     snprintf(availTopic,sizeof availTopic,"suelo/rancho/%s/availability",lower);
-    snapshots=xQueueCreate(1,sizeof(Snapshot));requests=xQueueCreate(1,sizeof(Request));results=xQueueCreate(1,sizeof(Result));outputs=xQueueCreate(32,sizeof(Output));
+    snapshots=xQueueCreate(1,sizeof(Snapshot));requests=xQueueCreate(1,sizeof(Request));results=xQueueCreate(1,sizeof(Result));outputs=xQueueCreate(8,sizeof(Output));
     if(snapshots&&requests&&results&&outputs&&xTaskCreatePinnedToCore(entry,"awg-mqtt",8192,this,1,&task,1)==pdPASS)return true;
     if(snapshots)vQueueDelete(snapshots);if(requests)vQueueDelete(requests);if(results)vQueueDelete(results);if(outputs)vQueueDelete(outputs);
     snapshots=requests=results=outputs=nullptr;task=nullptr;memset(&cfg,0,sizeof cfg);return false;
@@ -203,14 +203,17 @@ public:
   }
   void finish(const Request& r,bool dispatched){if(results){Result result{dispatched,r.session};xQueueOverwrite(results,&result);}}
   // Called only by the AWG loop. MQTT publishing remains in the network worker.
-  void reply(const char* text,bool diagnostic){
-    if(!outputs||!text||!text[0])return;
+  // Pacing is driven by the AWG controller loop, never by blocking this queue.
+  unsigned responseSpaces()const{return outputs?unsigned(uxQueueSpacesAvailable(outputs)):0;}
+  bool reply(const char* text,bool diagnostic){
+    if(!outputs||!text||!text[0])return false;
     Output o{};snprintf(o.text,sizeof o.text,"%s",text);o.diagnostic=diagnostic;
-    if(xQueueSend(outputs,&o,0)!=pdPASS)outputDropped.fetch_add(1);
+    if(xQueueSend(outputs,&o,0)==pdPASS)return true;
+    outputDropped.fetch_add(1);return false;
   }
   void status(Print& out=Serial){
     out.printf("DEVICE=%s VERSION=%s BUILD=%lu MQTT configured=%d enabled=%d online=%d stack_free=%lu phase=%s attempts=%lu mqtt_state=%d tls=%d\n",id,version,(unsigned long)build,int(active()),int(active()&&!disabled.load()),int(online.load()),(unsigned long)(task?uxTaskGetStackHighWaterMark(task):0),phaseName(phase.load()),(unsigned long)attempts.load(),lastMqttState.load(),lastTlsError.load());
-    out.printf("MQTT output_dropped=%lu\n",(unsigned long)outputDropped.load());
+    out.printf("MQTT output_dropped=%lu reply_queue_free=%u/%u\n",(unsigned long)outputDropped.load(),responseSpaces(),8U);
   }
 };
 }

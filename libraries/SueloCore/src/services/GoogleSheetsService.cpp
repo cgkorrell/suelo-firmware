@@ -77,12 +77,20 @@ void GoogleSheetsService::run(){
     bool storage=storageEnabled.load();bool online=ready&&(automatic.load()||force.load())&&network->connected()&&network->clockSynced();
     uint32_t now=millis();bool connected=network->connected();if(connected&&!wasConnected){uploadBackoff.reset();eventBackoff.reset();next=now;nextRead=now;nextEvent=now;}wasConnected=connected;
     if(kick.exchange(false)){nextRead=now;next=now;nextWrite=now;nextCheckpoint=now;draining=true;}
-    auto storageResult=[&](int rc,bool& fault){if(rc==-10)return;fault=rc!=0;storageFault.store(writeFault||readFault||ackFault);if(rc){journalError.store(rc);++journalErrors;Serial.printf("JOURNAL error=%d; retained data not erased\n",rc);}else if(!storageFault.load())journalError.store(0);};
+     auto storageResult=[&](int rc,bool& fault){if(rc==-10)return;
+       fault=rc!=0;storageFault.store(writeFault||readFault||ackFault);
+       if(rc){const int prior=journalError.exchange(rc);++journalErrors;
+         if(rc!=prior)Serial.printf("JOURNAL error=%d; retained data not erased\n",rc);
+       }else if(!storageFault.load())journalError.store(0);
+     };
+     auto retryMs=[](int rc)->uint32_t{
+       return rc==-10?250U:(rc==-20||rc==-32?300000U:30000U);
+     };
     // Checkpoint acknowledged data before reading another durable batch. A failed checkpoint
     // is retried, never interpreted as permission to discard or advance past data.
     if(storage&&awaitingCheckpoint&&int32_t(now-nextCheckpoint)>=0){BatchJob job{&journal,&disk};int rc=sd->transact(ackJob,&job);storageResult(rc,ackFault);
       if(!rc){journalAcked.fetch_add(disk.count);cursorSegment.store(disk.after.segment);cursorOffset.store(disk.after.end);cursorGeneration.store(disk.before.generation+1);awaitingCheckpoint=false;checkpointPending.store(false);draining=disk.count==BATCH;disk.count=0;nextRead=millis()+1000;nextCheckpoint=millis();}
-      else {nextCheckpoint=millis()+(rc==-10?250:30000);if(rc==TelemetryJournal::CONFLICT){
+      else {nextCheckpoint=millis()+retryMs(rc);if(rc==TelemetryJournal::CONFLICT){
         // Card/cursor changed: discard only the volatile ACK reference, never the disk data.
         awaitingCheckpoint=false;checkpointPending.store(false);disk.count=0;nextRead=nextCheckpoint;
       }}
@@ -91,13 +99,13 @@ void GoogleSheetsService::run(){
     if(n&&storage&&int32_t(millis()-nextWrite)>=0){
       AppendJob job{&journal,&fallback[0]};int rc=sd->transact(appendJob,&job);storageResult(rc,writeFault);
       if(!rc){++journalWritten;++sinceRead;journalEmpty.store(false);for(unsigned i=1;i<n;++i)fallback[i-1]=fallback[i];--n;pending.store(n);nextRead=millis();nextWrite=millis();continue;}
-      nextWrite=millis()+(rc==-10?250:30000);
+      nextWrite=millis()+retryMs(rc);
     }
     // Acquisition is independent of internet/time/Sheets enablement. Pop only after confirmed SD write.
     // At most one row per iteration; this bounds monopolization of the filesystem/HTTPS lease.
     if(storage&&!n&&int32_t(millis()-nextWrite)>=0){CloudSample row{};if(xQueuePeek(queue,&row,0)==pdPASS){AppendJob job{&journal,&row};int rc=sd->transact(appendJob,&job);storageResult(rc,writeFault);
       if(!rc){CloudSample removed{};xQueueReceive(queue,&removed,0);++journalWritten;++sinceRead;journalEmpty.store(false);if(sinceRead>=BATCH)nextRead=millis();nextWrite=millis();}
-      else nextWrite=millis()+(rc==-10?250:30000);
+      else nextWrite=millis()+retryMs(rc);
     }}
     if(!online)continue;
     if(storage&&!writeFault&&uxQueueMessagesWaiting(queue))continue;
@@ -124,7 +132,7 @@ void GoogleSheetsService::run(){
           if(ok){uploadBackoff.reset();awaitingCheckpoint=true;checkpointPending.store(true);lastSend=millis();nextCheckpoint=millis();next=millis()+1000;}
           else {next=millis()+uploadBackoff.failure();nextRead=next;}continue;}
         draining=false;nextRead=millis()+60000;
-      }else if(rc==-10){nextRead=millis()+250;continue;}else {nextRead=millis()+30000;}
+      }else if(rc==-10){nextRead=millis()+250;continue;}else {nextRead=millis()+retryMs(rc);}
     }
     if(storage&&!writeFault){
       if(journalEmpty.load()&&!awaitingCheckpoint&&!uxQueueMessagesWaiting(queue))force.store(false);

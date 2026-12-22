@@ -11,8 +11,9 @@ namespace suelo {bool HttpsTransport::tryAcquire(){return true;}bool HttpsTransp
 int main(){using suelo::SdService;SdService d,disabled;
  assert(!disabled.begin(-1,-1,-1,-1));assert(!disabled.request(SdService::MOUNT));
  assert(d.begin(4,14,13,17));assert(d.request(SdService::MOUNT));assert(!d.request(SdService::TEST));d.working.store(false);
- assert(d.test()==-21);SD.failMount=true;assert(d.mount()==-20&&!d.mounted()&&!SPI.started);SD.failMount=false;
- assert(d.mount()==0&&d.mounted()&&SPI.started);assert(SPI.cs==4&&SPI.clk==14&&SPI.miso==17&&SPI.mosi==13);assert(SD.hz==4000000&&SD.maxFiles==2&&!SD.format);assert(d.capacityMiB==29810);
+ assert(d.test()==-21);SD.failMount=true;assert(d.mount()==-20&&!d.mounted()&&!SPI.started);assert(d.lastMountError.load()==-20);SD.failMount=false;
+ SD.noCard=true;assert(d.mount()==-32&&!d.mounted()&&!SPI.started);assert(d.lastMountError.load()==-32);SD.noCard=false;
+ assert(d.mount()==0&&d.mounted()&&SPI.started);assert(d.lastMountError.load()==0);assert(SPI.cs==4&&SPI.clk==14&&SPI.miso==17&&SPI.mosi==13);assert(SD.hz==4000000&&SD.maxFiles==2&&!SD.format);assert(d.capacityMiB==29810);
  SD.files["/existing.csv"]={1,2,3};assert(d.test()==0&&SD.files.size()==1&&SD.files["/existing.csv"].size()==3);
  const char* path="/SUELO_TEST_12345678.bin";SD.files[path]={42};assert(d.test()==-23&&SD.files[path][0]==42);SD.files.erase(path);
  shortWrite=true;assert(d.test()==-25&&SD.exists(path));shortWrite=false;SD.files.erase(path);
