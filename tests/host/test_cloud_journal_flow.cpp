@@ -32,6 +32,18 @@ static void cleanup(GoogleSheetsService& s){vQueueDelete(s.queue);vQueueDelete(s
 int main(){ConnectivityService net;SdService sd;
  // 16 samples exceed the 12-slot RAM queue, but survive a completely offline boot.
  GoogleSheetsService first;begin(first,net,sd);runFor(first,960000,16);assert(first.journalWritten==16&&first.lost==0&&uxQueueMessagesWaiting(first.queue)==0&&received.empty());assert(first.quiesce());first.resume();cleanup(first);
+ // A full volatile queue still blocks ordinary reboot, but cannot block OTA.
+ GoogleSheetsService otaBusy;begin(otaBusy,net,sd,false);
+ CloudSample otaRow{};assert(otaBusy.enqueue(otaRow));
+ assert(!otaBusy.quiesce());
+ assert(otaBusy.quiesceForOta());
+ assert(!otaBusy.enqueue(otaRow)); // OTA pause prevents new samples.
+ otaBusy.resume();cleanup(otaBusy);
+ // A busy worker is retried, never made into a permanent eligibility veto.
+ GoogleSheetsService otaWorker;begin(otaWorker,net,sd,false);
+ otaWorker.gate.store(1);assert(!otaWorker.quiesceForOta());
+ otaWorker.gate.store(0);assert(otaWorker.quiesceForOta());
+ otaWorker.resume();cleanup(otaWorker);
  // Reboot while offline, then reconnect. Lose the first server ACK after rows are stored.
  connectedFlag=true;clockFlag=true;loseAck=true;GoogleSheetsService second;begin(second,net,sd);runFor(second,120000);assert(received.size()==16&&duplicateCount==5&&second.journalAcked==16&&second.failures==1&&second.journalEmpty);assert(second.fallbackAcked==0&&second.lost==0);cleanup(second);
  // Sheets paused still collects durable measurements; subsequent restart replays them.

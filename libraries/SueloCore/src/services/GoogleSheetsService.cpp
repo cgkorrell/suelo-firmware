@@ -50,6 +50,10 @@ bool GoogleSheetsService::quiesce(){
  if((queue&&uxQueueMessagesWaiting(queue))||pending.load()){gate.store(0);return false;}
  return true;
 }
+bool GoogleSheetsService::quiesceForOta(){
+ int expected=0;
+ return gate.compare_exchange_strong(expected,2);
+}
 bool GoogleSheetsService::enqueueEvent(const CloudOtaEvent& event){if(!ready||!eventQueue||!event.token||!event.outcome)return false;return xQueueOverwrite(eventQueue,&event)==pdPASS;}
 void GoogleSheetsService::entry(void* v){static_cast<GoogleSheetsService*>(v)->run();}
 // Job contexts are valid until SdService::transact returns. No filesystem calls here.

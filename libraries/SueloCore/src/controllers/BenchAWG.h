@@ -142,7 +142,7 @@ private:
   SensorRegistry registry;SHT31Driver outlet;DS18B20Driver tmp;
   HX711Driver hx;ZAFRODriver zaf;ConnectivityService network;GoogleSheetsService sheets;OtaPollService ota; OtaInstaller installer;
   SdService sd; bool sdBootEnabled=false;
-  bool installerReady=false,maintenance=false,requested=false,wasOn=false,wasSheets=false,failedMaintenance=false;
+  bool installerReady=false,maintenance=false,requested=false,wasSheets=false,failedMaintenance=false;
   uint32_t maintenanceStart=0; OtaManifest updateCandidate{}; char otaNs[16]{};
   struct OtaJournal {uint32_t magic,build;uint8_t fanActive,duty,sheetsOn,phase;};
   OtaJournal journal{};
@@ -312,13 +312,15 @@ private:
   void serviceBootHealth(){if(!bootPending)return;auto z=zaf.getStatus();bool healthy=!z.valid||(z.powerKnown&&!z.relayReported&&(!z.powerOn||z.inhibited)&&outlet.temperature.fresh(6000)&&outlet.humidity.fresh(6000));for(int i=0;i<2;++i)healthy=healthy&&tmp.readings[i].fresh(6000);healthy=healthy&&hx.health.valid&&millis()-hx.health.lastGood<=3000;
     if(healthy){bootPending=false;finishEvent(1,0);if(eventStorageFault||!saveOta(2)){failedMaintenance=true;saveOta(3);finishEvent(3,-232);console.println("OTA_BOOT_FAIL journal");return;}console.println("OTA_EVENT OTA_BOOT_PASS");}
     else if(millis()-bootStart>=OTAConfig::BOOT_HEALTH_MS){bootPending=false;failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(3,-231);console.println("OTA_EVENT OTA_BOOT_FAIL diagnostics; compressor not released");}}
-  // Explicit update request: check once, then recheck safe standby before installing.
-  bool otaUpdateAllowed(){return !startPowerPending&&!stopPending&&!control.owned()&&!autoEnablePending&&installerReady&&installer.state()==OtaInstaller::IDLE&&!maintenance&&!bootPending&&!failedMaintenance&&!eventStorageFault&&!(event.token&&sheets.configured())&&!hx.busy()&&safeOta();}
+  // An explicit OTA request is not gated by the Zafro, control mode,
+  // sensor readings, SD/Sheets queue or a previous OTA event.
   void requestOta(bool install){
-    if(otaRequestPending||ota.oncePending()){console.println("OTA request already pending");return;}
-    if(maintenance||bootPending||!network.connected()||!network.clockSynced()||(install&&!otaUpdateAllowed())){otaResult="REJECTED";console.println("OTA rejected: need network/clock and, when connected, compressor-off manual state");return;}
-    if(!ota.requestOnce()){otaResult="UNAVAILABLE";return;}
-    otaRequestPending=true;otaInstallRequested=install;otaRequestAt=millis();otaResult=install?"UPDATE_REQUESTED":"CHECK_REQUESTED";
+    if(otaRequestPending||ota.oncePending()||maintenance){
+      console.println("OTA request already active");return;
+    }
+    if(!ota.requestOnce()){otaResult="UNAVAILABLE";console.println("OTA worker unavailable");return;}
+    otaRequestPending=true;otaInstallRequested=install;otaRequestAt=millis();
+    otaResult=install?"UPDATE_REQUESTED":"CHECK_REQUESTED";
     console.printf("OTA %s\n",otaResult);
   }
   void serviceOtaRequest(){
@@ -329,8 +331,8 @@ private:
     OtaManifest m;
     if(!ota.newer(m)){otaResult=ota.stateCode()==5?"CHECK_FAILED":"NO_NEWER_BUILD";return;}
     if(!otaInstallRequested){otaResult="UPDATE_AVAILABLE";return;}
-    if(!otaUpdateAllowed()){otaResult="REJECTED";console.println("OTA update rejected: safe state changed");return;}
-    startOta();otaResult=maintenance?"INSTALLING":"REJECTED";
+    updateCandidate=m;
+    startOta();
   }
 
   uint8_t systemCode()const{return maintenance?1:failedMaintenance?2:bootPending?3:uint8_t(control.state);}
@@ -432,40 +434,44 @@ private:
   bool safeOta(){auto st=zaf.getStatus();return !st.valid||(st.powerKnown&&!st.relayReported&&!zaf.isBusy()&&(!st.powerOn||st.inhibited));}
   void failOta(const char* why){installer.permit(false);maintenance=false;sheets.resume();failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(2,installer.lastError()?installer.lastError():-230);otaResult="INSTALL_FAILED";if(wasSheets)sheets.enable();console.printf("OTA_EVENT OTA_FAILED %s; compressor not released\n",why);}
   void startOta(){
-    if(startPowerPending||stopPending||control.owned()||autoEnablePending){console.println("OTA rejected: auto off and confirmed inhibit first");return;}
-    auto st=zaf.getStatus();if(sd.busy()){console.println("OTA rejected: SD job active");return;}if(!installerReady||maintenance||bootPending||failedMaintenance||eventStorageFault||(event.token&&sheets.configured())||hx.busy()||installer.state()!=OtaInstaller::IDLE||!safeOta()||!ota.newer(updateCandidate)){console.println("OTA rejected: need newer manifest, idle HX, and connected Zafro safe or no Zafro connection");return;}
-    if(!sheets.quiesce()){console.println("OTA deferred: telemetry commit or cloud transaction active; retry after queue drains");return;}
-    installer.permit(false);wasOn=st.valid&&st.powerKnown&&st.powerOn;wasSheets=sheets.enabled();maintenance=true;requested=false;inhibitRequested=false;maintenanceStart=millis();sheets.disable();
-    journal={0x4f544101,updateCandidate.build,0,0,uint8_t(wasSheets),0};
-    if(!beginEvent(firmwareBuild,updateCandidate.build)){eventStorageFault=true;failOta("event journal unavailable");return;}
-    console.println("OTA_EVENT OTA_MAINTENANCE_BEGIN; native protection retained");
+    // The user has already requested a newer, validated manifest.
+    // Do not wait for equipment-off confirmation or an empty telemetry queue.
+    wasSheets=sheets.enabled();
+    maintenance=true;requested=false;maintenanceStart=millis();
+    sheets.disable();otaResult="INSTALLING";
+    console.println("OTA accepted; telemetry paused, preparing download");
   }
   void serviceOta(){
     if(!maintenance)return;
     if(!requested){
-      auto st=zaf.getStatus();
-      if(millis()-maintenanceStart>15000){failOta("maintenance timeout");return;}
-      if(st.valid&&st.powerKnown&&st.powerOn!=wasOn)return;
-      if(st.valid&&st.powerKnown&&wasOn&&!st.inhibited&&!zaf.isBusy()){
-        if(!zaf.isArmed()){failOta("arm ZAF before active maintenance");return;}
-        // One acknowledged goal only, no blind retry after fault.
-        if(!inhibitRequested){inhibitRequested=zaf.inhibitCompressor();if(!inhibitRequested){failOta("inhibit rejected");return;}}
+      if(!installerReady){failOta("installer worker unavailable");return;}
+      // Only serialize access to the existing storage/HTTPS worker. A pending
+      // RAM queue never vetoes an explicit update; it may be lost on reboot.
+      if(!sheets.quiesceForOta())return;
+      installer.clear(); // Allow a new attempt after an earlier failed download.
+      // Record the transition when NVS is available; do not require storage
+      // health to install a user-requested firmware repair.
+      journal={0x4f544101,updateCandidate.build,0,0,uint8_t(wasSheets),0};
+      if(!saveOta(1)){
+        console.println("OTA journal unavailable; continuing without boot journal");
+      }else if(!beginEvent(firmwareBuild,updateCandidate.build)){
+        console.println("OTA event unavailable; proceeding with download");
       }
-      if(!safeOta()||(st.valid&&st.powerKnown&&zaf.getStatus().powerOn!=wasOn))return;
-      if(!saveOta(1)){failOta("journal unavailable");return;}
-      // Recheck after NVS write, before granting the transaction latch.
-      if(!safeOta()||(st.valid&&st.powerKnown&&zaf.getStatus().powerOn!=wasOn)){saveOta(3);failOta("initial compressor-off confirmation lost");return;}
-      installer.permit(true);
-      if(!installer.start(updateCandidate,firmwareBuild)){saveOta(3);failOta("installer start rejected");return;}
-      requested=true;console.println("OTA_EVENT OTA_READY; OTA_DOWNLOAD_BEGIN");return;
+      installer.permit(true); // Installer/flash verification remains unchanged.
+      if(!installer.start(updateCandidate,firmwareBuild)){
+        failOta("installer unavailable");return;
+      }
+      requested=true;
+      console.println("OTA_EVENT OTA_READY; OTA_DOWNLOAD_BEGIN");return;
     }
-    if(installer.state()==OtaInstaller::FAILED){saveOta(3);failOta("download or verification failed");return;}
+    if(installer.state()==OtaInstaller::FAILED){
+      failOta("download or verification failed");return;
+    }
     if(installer.state()==OtaInstaller::VERIFIED){
-      if(!installer.activate()){saveOta(3);failOta("boot selection failed");return;}
+      if(!installer.activate()){failOta("boot selection failed");return;}
       console.println("OTA_EVENT OTA_VERIFY_PASS; OTA_RESTART");ESP.restart();
     }
   }
-  bool inhibitRequested=false;
   void otaStatus(){auto r=esp_ota_get_running_partition();auto n=esp_ota_get_next_update_partition(nullptr);console.printf("OTA slots running=%s next=%s\n",r?r->label:"?",n?n->label:"?");ota.printStatus(console);installer.status(console);console.printf("SYSTEM_STATE=%s journal_phase=%u target_build=%lu ota_result=%s event_pending=%d event_storage_fault=%d\n",systemName(),journal.phase,(unsigned long)journal.build,otaResult,event.token!=0,eventStorageFault);}
   // Site requests are explicit; no supervisor lease or compressor grant.
   bool startPowerPending=false,stopPending=false,stopInhibitIssued=false,stopPowerIssued=false;
@@ -771,7 +777,7 @@ private:
     "wifi save/clear: confirmed standby only; reset via USB EN to apply. No credential echo.\n"
     "AWG isolated bench ONLY: bench wifi save | bench lan peer IP KEY | bench health peer IP KEY (or clear). Physically disconnect ZAFRO and disable SUP recovery.\n"
     "sheets status | url VALUE | key VALUE | save | on | off | test\n"
-    "ota status | check | update | cancel | acknowledge | event clear (on demand only)\n"
+    "ota status | check | update | cancel | acknowledge | event clear (explicit OTA ignores control/SD/Sheets state)\n"
     "sd status | info | mount | unmount | test | files | stress | on | off\n"
     "sync status | now (request journal replay); sheets off pauses uploads, not SD logging\n"
     "hx status | hx clear; tare/cal require confirmed standby; memory; version\n"
