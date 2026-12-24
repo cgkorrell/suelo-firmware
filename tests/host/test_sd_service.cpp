@@ -7,11 +7,25 @@
 #include "services/SdService.h"
 #undef private
 #include "services/HttpsTransport.h"
-namespace suelo {bool HttpsTransport::tryAcquire(){return true;}bool HttpsTransport::tryAcquireStorage(){return true;}void HttpsTransport::storageWaiting(bool){}void HttpsTransport::release(){}}
+namespace suelo {
+static bool otaActive=false;
+bool HttpsTransport::tryAcquire(){return true;}
+bool HttpsTransport::tryAcquireStorage(){return !otaActive;}
+void HttpsTransport::setOtaPriority(bool value){otaActive=value;}
+bool HttpsTransport::otaPriority(){return otaActive;}
+void HttpsTransport::storageWaiting(bool){}
+void HttpsTransport::release(){}
+}
 int main(){using suelo::SdService;SdService d,disabled;
  assert(!disabled.begin(-1,-1,-1,-1));assert(!disabled.request(SdService::MOUNT));
  assert(d.begin(4,14,13,17));assert(d.request(SdService::MOUNT));assert(!d.request(SdService::TEST));d.working.store(false);
- assert(d.test()==-21);SD.failMount=true;assert(d.mount()==-20&&!d.mounted()&&!SPI.started);assert(d.lastMountError.load()==-20);SD.failMount=false;
+ assert(d.test()==-21);
+ suelo::HttpsTransport::setOtaPriority(true);
+ assert(suelo::HttpsTransport::otaPriority());
+ assert(!suelo::HttpsTransport::tryAcquireStorage());
+ suelo::HttpsTransport::setOtaPriority(false);
+ assert(suelo::HttpsTransport::tryAcquireStorage());
+ SD.failMount=true;assert(d.mount()==-20&&!d.mounted()&&!SPI.started);assert(d.lastMountError.load()==-20);SD.failMount=false;
  SD.noCard=true;assert(d.mount()==-32&&!d.mounted()&&!SPI.started);assert(d.lastMountError.load()==-32);SD.noCard=false;
  assert(d.mount()==0&&d.mounted()&&SPI.started);assert(d.lastMountError.load()==0);assert(SPI.cs==4&&SPI.clk==14&&SPI.miso==17&&SPI.mosi==13);assert(SD.hz==4000000&&SD.maxFiles==2&&!SD.format);assert(d.capacityMiB==29810);
  SD.files["/existing.csv"]={1,2,3};assert(d.test()==0&&SD.files.size()==1&&SD.files["/existing.csv"].size()==3);

@@ -48,7 +48,10 @@ void SdService::run(){
   for(unsigned cycle=0;cycle<(stress?100U:1U);++cycle){
    uint32_t wait=millis();bool lease=false;
    HttpsTransport::storageWaiting(true);
-   while(millis()-wait<60000){if(HttpsTransport::tryAcquireStorage()){lease=true;break;}vTaskDelay(pdMS_TO_TICKS(100));}
+   while(millis()-wait<60000&&!HttpsTransport::otaPriority()){
+      if(HttpsTransport::tryAcquireStorage()){lease=true;break;}
+      vTaskDelay(pdMS_TO_TICKS(100));
+    }
    HttpsTransport::storageWaiting(false);
    uint32_t waited=millis()-wait;lockMs.store(waited);if(waited>maxLockMs.load())maxLockMs.store(waited);
    if(!lease){rc=-10;break;}

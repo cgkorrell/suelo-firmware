@@ -319,18 +319,26 @@ private:
       console.println("OTA request already active");return;
     }
     if(!ota.requestOnce()){otaResult="UNAVAILABLE";console.println("OTA worker unavailable");return;}
+    HttpsTransport::setOtaPriority(true);
     otaRequestPending=true;otaInstallRequested=install;otaRequestAt=millis();
     otaResult=install?"UPDATE_REQUESTED":"CHECK_REQUESTED";
     console.printf("OTA %s\n",otaResult);
   }
   void serviceOtaRequest(){
     if(!otaRequestPending)return;
-    if(millis()-otaRequestAt>=60000){ota.cancelOnce();otaRequestPending=false;otaResult="TIMEOUT";console.println("OTA request timed out; no install");return;}
+    if(millis()-otaRequestAt>=60000){
+      ota.cancelOnce();otaRequestPending=false;
+      HttpsTransport::setOtaPriority(false);
+      otaResult="TIMEOUT";console.println("OTA request timed out; no install");return;
+    }
     if(ota.oncePending())return;
     otaRequestPending=false;
     OtaManifest m;
-    if(!ota.newer(m)){otaResult=ota.stateCode()==5?"CHECK_FAILED":"NO_NEWER_BUILD";return;}
-    if(!otaInstallRequested){otaResult="UPDATE_AVAILABLE";return;}
+    if(!ota.newer(m)){
+      HttpsTransport::setOtaPriority(false);
+      otaResult=ota.stateCode()==5?"CHECK_FAILED":"NO_NEWER_BUILD";return;
+    }
+    if(!otaInstallRequested){HttpsTransport::setOtaPriority(false);otaResult="UPDATE_AVAILABLE";return;}
     updateCandidate=m;
     startOta();
   }
@@ -432,7 +440,7 @@ private:
     else{if(!saveOta(3))eventStorageFault=true;finishEvent(2,-230);}
   }
   bool safeOta(){auto st=zaf.getStatus();return !st.valid||(st.powerKnown&&!st.relayReported&&!zaf.isBusy()&&(!st.powerOn||st.inhibited));}
-  void failOta(const char* why){installer.permit(false);maintenance=false;sheets.resume();failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(2,installer.lastError()?installer.lastError():-230);otaResult="INSTALL_FAILED";if(wasSheets)sheets.enable();console.printf("OTA_EVENT OTA_FAILED %s; compressor not released\n",why);}
+  void failOta(const char* why){installer.permit(false);maintenance=false;HttpsTransport::setOtaPriority(false);sheets.resume();failedMaintenance=true;if(!saveOta(3))eventStorageFault=true;finishEvent(2,installer.lastError()?installer.lastError():-230);otaResult="INSTALL_FAILED";if(wasSheets)sheets.enable();console.printf("OTA_EVENT OTA_FAILED %s; compressor not released\n",why);}
   void startOta(){
     // The user has already requested a newer, validated manifest.
     // Do not wait for equipment-off confirmation or an empty telemetry queue.
@@ -610,10 +618,13 @@ private:
   }
   bool calibrationAllowed(){return !startPowerPending&&!stopPending&&!control.owned()&&!autoEnablePending&&!maintenance&&!bootPending&&standbyIdle();}
   bool requestReboot(bool isolated=false){
-    if(startPowerPending||stopPending||control.owned()||autoEnablePending||maintenance||bootPending||otaRequestPending||hx.busy()||sd.busy()||!(isolated?benchProvisionAllowed():safeOta())){console.println("REBOOT rejected: confirmed safe manual equipment state and idle storage required");return false;}
-    if(!sheets.quiesce()){console.println("REBOOT deferred: storage/cloud active; retry");return false;}
-    if(!(isolated?benchProvisionAllowed():safeOta())){sheets.resume();console.println("REBOOT rejected: safe state changed");return false;}
-    console.println("REBOOT accepted");ESP.restart();return true;
+    // Explicit reboot does not depend on the SD reader or volatile sample queue.
+    // Keep existing native equipment-state checks for a standalone reboot.
+    if(startPowerPending||stopPending||control.owned()||autoEnablePending||maintenance||bootPending||otaRequestPending||hx.busy()||!(isolated?benchProvisionAllowed():safeOta())){
+      console.println("REBOOT rejected: native equipment state not ready");return false;
+    }
+    console.println("REBOOT accepted; unsaved RAM telemetry may be lost");
+    ESP.restart();return true;
   }
   bool standbyIdle(){auto s=zaf.getStatus();return s.valid&&s.powerKnown&&!s.powerOn&&!s.relayReported&&!zaf.isBusy();}
   // Explicit local bench provisioning only; never infer physical isolation from stale status.
@@ -815,6 +826,10 @@ private:
   }
   void command(const char* line){
     console.printf("CMD seq=%lu uptime_ms=%lu\n",(unsigned long)++commandCount,(unsigned long)millis());
+    // OTA commands precede all production-transition and maintenance gates.
+    if(!strcmp(line,"ota status")){otaStatus();return;}
+    if(!strcmp(line,"ota check")){requestOta(false);return;}
+    if(!strcmp(line,"ota update")){requestOta(true);return;}
     if((maintenance||bootPending)&&strcmp(line,"ota status")&&strcmp(line,"memory")&&strcmp(line,"zaf status")&&strcmp(line,"zaf stats")&&strcmp(line,"serial stats")&&strcmp(line,"telemetry off")&&strcmp(line,"sd status")&&strcmp(line,"diag")){console.println("OTA maintenance: command locked; physical disconnect if needed");return;}
     if(failedMaintenance&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){console.println("OTA failure latch; inspect and acknowledge first");return;}
     if(!recovery.ready()&&(!strcmp(line,"zaf comp release")||!strcmp(line,"zaf power on")||!strcmp(line,"zaf power toggle"))){console.println("Recovery inhibition not confirmed; inspect diag before enabling compressor");return;}
@@ -849,12 +864,11 @@ private:
     else if(!strcmp(line,"serial probe 0123456789 ABC xyz"))console.println("SERIAL_PROBE PASS");
     else if(!strcmp(line,"memory"))memoryStatus();
     else if(!strcmp(line,"serial stats"))console.printf("SERIAL commands=%lu overflow=%lu max_loop_us=%lu rx_bytes=%lu invalid_bytes=%lu invalid_lines=%lu probe_matches=%lu\n",(unsigned long)commandCount,(unsigned long)overflowCount,(unsigned long)maxLoop,(unsigned long)serialInput.bytes,(unsigned long)serialInput.invalidBytes,(unsigned long)serialInvalidLines,(unsigned long)serialInput.probeMatches);
-    else if(!strcmp(line,"ota status"))otaStatus();
-    else if(!strcmp(line,"ota update"))requestOta(true);
+    // OTA status/check/update are handled before all command gates.
     else if(!strcmp(line,"ota event clear")){if(!maintenance&&!bootPending&&clearEvent())console.println("OTA event discarded explicitly");else console.println("OTA event clear rejected");}
     else if(!strcmp(line,"ota acknowledge")){if(!maintenance&&!bootPending&&safeOta()){if(journal.magic==0x4f544101&&!saveOta(4)){console.println("OTA acknowledge failed: journal write");return;}installer.clear();failedMaintenance=false;console.println("OTA failure acknowledged; compressor not released");}else console.println("OTA acknowledge rejected");}
-    else if(!strcmp(line,"ota check"))requestOta(false);
-    else if(!strcmp(line,"ota cancel")){if(otaRequestPending){ota.cancelOnce();otaRequestPending=false;otaResult="CANCELLED";}console.println("OTA pending request cancelled; in-flight check may finish without install");}
+    // Explicit OTA check is handled above.
+    else if(!strcmp(line,"ota cancel")){if(otaRequestPending){ota.cancelOnce();otaRequestPending=false;HttpsTransport::setOtaPriority(false);otaResult="CANCELLED";}console.println("OTA pending request cancelled; in-flight check may finish without install");}
     else if(!strcmp(line,"sync status"))sheets.printSyncStatus(console);
     else if(!strcmp(line,"sync now"))console.println(sheets.syncNow()?"SYNC replay requested":"SYNC not configured or reset required");
     else if(!strcmp(line,"sheets status"))sheets.printStatus(console);
