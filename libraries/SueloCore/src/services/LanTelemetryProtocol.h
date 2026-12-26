@@ -22,8 +22,8 @@ inline bool sign(const uint8_t* key,const char* body,char* out,size_t cap){
 }
 // A command must match the last successfully answered challenge for this boot.
 // Exact canonical packet + constant-time HMAC comparison; no parser ambiguity.
-enum class Production : uint8_t { LEGACY, READY, ON, STANDBY, OFF, UNAVAILABLE };
-inline const char* productionName(Production p){switch(p){case Production::READY:return "READY";case Production::ON:return "ON";case Production::STANDBY:return "STANDBY";case Production::OFF:return "OFF";case Production::UNAVAILABLE:return "UNAVAILABLE";default:return "LEGACY";}}
+enum class Production : uint8_t { LEGACY, READY, STARTING, ON, STOPPING, STANDBY, OFF, UNAVAILABLE };
+inline const char* productionName(Production p){switch(p){case Production::READY:return "READY";case Production::STARTING:return "STARTING";case Production::ON:return "ON";case Production::STOPPING:return "STOPPING";case Production::STANDBY:return "STANDBY";case Production::OFF:return "OFF";case Production::UNAVAILABLE:return "UNAVAILABLE";default:return "LEGACY";}}
 enum class Request : uint8_t { NONE, START, STOP };
 struct CommandChallenge {
  char nonce[33]{};uint32_t at=0,uptime=0;bool available=false,issued=false;

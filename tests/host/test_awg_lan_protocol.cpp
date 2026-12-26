@@ -21,6 +21,12 @@ int main(){
  assert(healthBody(body,sizeof body,"AWG2",nonce,boot,11,s,102));assert(sign(key,body,out,sizeof out));
  peer.waiting=true;peer.sent=102;strcpy(peer.challenge,nonce);
  monitor.accept(out,IPAddress(192,168,1,10),103);assert(peer.accepted==2&&peer.production==suphealth::Production::READY&&peer.operatingSeconds==125);
+ for(auto state:{Production::STARTING,Production::STOPPING}){
+  s.production=state;assert(healthBody(body,sizeof body,"AWG2",nonce,boot,12,s,105));assert(sign(key,body,out,sizeof out));
+  peer.waiting=true;peer.sent=105;strcpy(peer.challenge,nonce);monitor.accept(out,IPAddress(192,168,1,10),106);
+  assert(peer.production==(state==Production::STARTING?suphealth::Production::STARTING:suphealth::Production::STOPPING));
+ }
+ s.production=Production::READY;
  CommandChallenge gate;gate.issue(nonce,100,11);
  snprintf(body,sizeof body,"SUPH1 C AWG2 %s %s 11 start",nonce,boot);assert(sign(key,body,out,sizeof out));
  assert(gate.consume(out,strlen(out),"AWG1",boot,key,101)==Request::NONE);

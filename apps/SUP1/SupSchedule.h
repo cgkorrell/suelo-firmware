@@ -12,4 +12,7 @@ inline unsigned demand(bool valid,float t,float rh,float soc,float solar,float m
  return soc>=soc2&&solar>=solar2?2:1;
 }
 inline bool startDue(bool sent,uint32_t now,uint32_t last){return !sent||uint32_t(now-last)>=10000;}
+// Three sends at most, on fresh authenticated challenges during approximately 20 seconds.
+inline bool commandRetryAllowed(unsigned attempts,uint32_t now,uint32_t first){return attempts<3&&uint32_t(now-first)<=22000;}
+inline bool commandAckTimedOut(uint32_t now,uint32_t first){return uint32_t(now-first)>=32000;}
 }

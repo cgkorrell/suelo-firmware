@@ -678,7 +678,7 @@ void loop() {
   if(pulseChannel<0) serviceHealth();
   if(pulseChannel<0){
     site.sensors();
-    if(!otaBlocked()&&!otaCheckPending&&!maintenance){site.schedule(health);site.log(health);}
+    if(!otaBlocked()&&!otaCheckPending&&!maintenance){site.schedule(health);char failure[128];if(site.takeFailure(failure,sizeof failure))event(failure);site.log(health);}
     if(!otaBlocked()&&!otaRequested)publishHmiLan();
   }
   delay(2);

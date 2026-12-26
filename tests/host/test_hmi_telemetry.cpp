@@ -18,6 +18,11 @@ int main(){Sample a,b;std::string sup="device=SUP1 version=0.5.0 build=50001 arm
  expanded=legacy+" outlet_rh_pct10=1001 hx_g=-1000001 rssi_dbm=5";assert(parse(2,expanded.c_str(),expanded.size(),102,b));assert(b.outletRh10==INT32_MIN&&b.hxGrams==INT32_MIN&&b.rssi==INT32_MIN);
  assert(parse(0,sup.c_str(),sup.size(),100,a)&&a.resetValid[0]&&a.resetValid[1]);std::string noResets="device=SUP1 version=0.5.0 build=50001 uptime_s=100 armed=0 remote=0 mask=0 fault=0";assert(parse(0,noResets.c_str(),noResets.size(),100,a)&&!a.resetValid[0]&&!a.resetValid[1]);
  assert(linkState(false,true,false,false,false)==Link::UNCONFIGURED);assert(linkState(true,true,false,false,false)==Link::WAITING);assert(linkState(true,true,true,true,false)==Link::FRESH);assert(linkState(true,true,false,true,false)==Link::STALE);assert(linkState(true,false,false,true,false)==Link::OFFLINE);assert(linkState(true,true,false,true,true)==Link::OFFLINE);
+ for(const char* state:{"STARTING","STOPPING","RUNNING"}){
+  std::string m=std::string("schema=1 device=AWG2 version=0.8.13 build=81301 uptime_s=41 state=")+state;
+  assert(parse(2,m.c_str(),m.size(),203,a)&&!strcmp(a.state,state));
+ }
+ assert(equipmentTone("STARTING")==Tone::WARN&&equipmentTone("STOPPING")==Tone::WARN);
  assert(equipmentTone("UNKNOWN")==Tone::WARN&&equipmentTone("BUSY")==Tone::WARN&&equipmentTone("FAULT")==Tone::BAD&&equipmentTone("STANDBY")==Tone::WARN&&equipmentTone("RUNNING")==Tone::GOOD&&equipmentTone("DEFROST")==Tone::CYCLE&&equipmentTone("OFF")==Tone::NEUTRAL);
  assert(touchPage(HOME,20,54)==AWG1_DETAIL&&touchPage(HOME,300,54)==AWG2_DETAIL&&touchPage(HOME,20,180)==POWER&&touchPage(HOME,300,180)==SUP_DETAIL);
  assert(touchPage(HOME,240,54)==HOME&&touchPage(HOME,300,150)==HOME&&touchPage(WATER,20,80)==WATER&&touchPage(WATER,20,180)==AWG1_DETAIL&&touchPage(WATER,20,182)==WATER&&touchPage(WATER,20,200)==AWG2_DETAIL&&touchPage(AWG2_DETAIL,10,280)==HOME&&touchPage(SYSTEM,25,190)==SYSTEM&&navPage(SUP_DETAIL)==HOME);

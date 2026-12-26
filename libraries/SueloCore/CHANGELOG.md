@@ -1,3 +1,6 @@
+## 0.10.8 — explicit production transition status
+- STARTING reports an accepted production request awaiting startup or native restart permission; STOPPING reports accepted inhibit, LOW post-run, and native standby. Reuse the authenticated heartbeat and HMI state field. HMI continues labeling active production RUNNING. No actuator, compressor-protection, or command wire changes.
+
 ## 0.10.7 — journal recovery state compatibility
 - Accept AUTO_RECOVER (10) in journal encode/decode; distinguish invalid telemetry (-307) from device mismatch (-301). No SD or native control changes.
 

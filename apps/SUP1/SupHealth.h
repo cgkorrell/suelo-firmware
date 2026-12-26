@@ -23,9 +23,9 @@ inline const char* name(int ch){return ch==0?"AWG1":"AWG2";}
 inline const char* stateName(HealthState s){switch(s){case HealthState::OK:return "OK";case HealthState::BUSY:return "BUSY";case HealthState::RESTART_SAFE:return "RESTART_SAFE";default:return "NONE";}}
 inline const char* resultName(BootResult r){switch(r){case BootResult::PENDING:return "PENDING";case BootResult::VERIFIED:return "VERIFIED";case BootResult::TIMEOUT:return "TIMEOUT_UNVERIFIED";case BootResult::RELAY_FAIL:return "RELAY_FAIL";default:return "UNVERIFIED";}}
 // Production state is independent of the existing reset-health state.
-enum class Production { LEGACY, READY, ON, STANDBY, OFF, UNAVAILABLE };
-inline const char* productionName(Production p){switch(p){case Production::READY:return "READY";case Production::ON:return "ON";case Production::STANDBY:return "STANDBY";case Production::OFF:return "OFF";case Production::UNAVAILABLE:return "UNAVAILABLE";default:return "LEGACY";}}
-inline Production productionState(const char* p){if(!strcmp(p,"READY"))return Production::READY;if(!strcmp(p,"ON"))return Production::ON;if(!strcmp(p,"STANDBY"))return Production::STANDBY;if(!strcmp(p,"OFF"))return Production::OFF;if(!strcmp(p,"UNAVAILABLE"))return Production::UNAVAILABLE;return Production::LEGACY;}
+enum class Production { LEGACY, READY, STARTING, ON, STOPPING, STANDBY, OFF, UNAVAILABLE };
+inline const char* productionName(Production p){switch(p){case Production::READY:return "READY";case Production::STARTING:return "STARTING";case Production::ON:return "ON";case Production::STOPPING:return "STOPPING";case Production::STANDBY:return "STANDBY";case Production::OFF:return "OFF";case Production::UNAVAILABLE:return "UNAVAILABLE";default:return "LEGACY";}}
+inline Production productionState(const char* p){if(!strcmp(p,"READY"))return Production::READY;if(!strcmp(p,"STARTING"))return Production::STARTING;if(!strcmp(p,"ON"))return Production::ON;if(!strcmp(p,"STOPPING"))return Production::STOPPING;if(!strcmp(p,"STANDBY"))return Production::STANDBY;if(!strcmp(p,"OFF"))return Production::OFF;if(!strcmp(p,"UNAVAILABLE"))return Production::UNAVAILABLE;return Production::LEGACY;}
 struct Target {
  IPAddress ip;uint8_t key[32]={};bool configured=false,seen=false,waiting=false;
  char challenge[33]={},boot[33]={},before[33]={};

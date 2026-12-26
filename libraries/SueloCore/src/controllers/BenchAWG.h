@@ -94,7 +94,7 @@ public:
     if(enableLan){mqtt=new(std::nothrow) AwgMqttService;if(mqtt&&!mqtt->begin(id,firmwareVersion,firmwareBuild,network)){delete mqtt;mqtt=nullptr;}if(!mqtt)console.println("AWG MQTT unavailable; control unaffected");console.attach(mqtt);}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     console.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.6 | INTEGRATION CANDIDATE\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.8 | INTEGRATION CANDIDATE\n",id,firmwareVersion,(unsigned long)firmwareBuild);
     console.println("ZAF heartbeat automatic; no production request at boot. Native protection retained.");
     console.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -511,9 +511,10 @@ private:
   lanproto::Production productionState(){
     using P=lanproto::Production;
     auto i=controlInput();
-    if(!maintenance&&!bootPending&&!failedMaintenance&&!otaRequestPending&&control.productionRequested()&&(control.state==AutoAWGPolicy::RECOVER||control.verifyingNative()))return P::STANDBY;
+    if(stopPending||control.state==AutoAWGPolicy::STOPPING)return P::STOPPING;
+    if(!maintenance&&!bootPending&&!failedMaintenance&&!otaRequestPending&&control.productionRequested()&&(control.state==AutoAWGPolicy::RECOVER||control.verifyingNative()))return P::STARTING;
     if(productionBlocked()||control.state==AutoAWGPolicy::FAULT||!i.valid||!recovery.ready())return P::UNAVAILABLE;
-    if(startPowerPending||autoEnablePending||stopPending||control.state==AutoAWGPolicy::WAIT||control.state==AutoAWGPolicy::STARTING||control.state==AutoAWGPolicy::STOPPING)return P::STANDBY;
+    if(startPowerPending||autoEnablePending||control.state==AutoAWGPolicy::WAIT||control.state==AutoAWGPolicy::STARTING)return P::STARTING;
     if(control.state==AutoAWGPolicy::RUN||control.state==AutoAWGPolicy::DEFROST||i.relay)return P::ON;
     if(!i.sensors||i.hot>=control.cfg.hotC||!control.cfg.valid()||hx.busy())return P::UNAVAILABLE;
     if(i.busy)return P::STANDBY;
@@ -707,6 +708,8 @@ private:
     s.sessionSeconds=operatingSeconds;if(water.compressorSeconds<=INT32_MAX)s.lifetimeCompSeconds=int32_t(water.compressorSeconds);
     if(control.state==AutoAWGPolicy::DEFROST)s.displayState="DEFROST";
     else if(s.production==lanproto::Production::ON)s.displayState="RUNNING";
+    else if(s.production==lanproto::Production::STARTING)s.displayState="STARTING";
+    else if(s.production==lanproto::Production::STOPPING)s.displayState="STOPPING";
     else if(s.production==lanproto::Production::STANDBY)s.displayState="STANDBY";
     else if(s.production==lanproto::Production::READY||s.production==lanproto::Production::OFF)s.displayState="OFF";
     else s.displayState="UNKNOWN";

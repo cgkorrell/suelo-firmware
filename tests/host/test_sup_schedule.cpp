@@ -8,4 +8,7 @@ int main(){using namespace supsite;
  assert(demand(true,25,80,90,2000,15,60,30,60,500,1000)==2);
  assert(demand(true,25,40,90,2000,15,60,30,60,500,1000)==0);
  assert(startDue(false,0,0));assert(!startDue(true,9999,0));assert(startDue(true,10000,0));
+ assert(commandRetryAllowed(1,0,0));assert(commandRetryAllowed(2,20000,0));assert(!commandRetryAllowed(3,20000,0));
+ assert(!commandRetryAllowed(2,23000,0));assert(!commandAckTimedOut(31999,0));assert(commandAckTimedOut(32000,0));
+ assert(commandRetryAllowed(2,5,UINT32_MAX-20));assert(!commandAckTimedOut(5,UINT32_MAX-20));
 }
