@@ -176,6 +176,7 @@ jobs:
           python3 tools/firmware_size.py build/AWG2 AWG2 | tee build/AWG2/size-report.md
           cmp build/AWG1/AWG1.ino.bin build/AWG2/AWG2.ino.bin
           python3 tools/make_ota_manifest.py AWG2 build/AWG2
+          python3 -c 'import sys; sys.path.insert(0,"tools"); from publish_ota import read_manifest; from pathlib import Path; a=read_manifest(Path("build/AWG1/ota-publish/manifest.txt"),"AWG1"); b=read_manifest(Path("build/AWG2/ota-publish/manifest.txt"),"AWG2"); assert all(a[k]==b[k] for k in ("version","build","size","sha256")), "AWG firmware manifests differ"'
           python3 tools/release_provenance.py create AWG2 build/AWG2
 
       - name: Save identical AWG2 firmware

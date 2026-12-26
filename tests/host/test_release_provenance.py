@@ -99,6 +99,13 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'non-documentation'):
             rp.verify_promotion(folder,run,approved,{**main_run,'head_sha':changed},'HMI1','test/repo',p['image_sha256'])
 
+    def test_shared_awg_identity(self):
+        self.assertEqual(rp.IDENTITIES['AWG1'],rp.IDENTITIES['AWG2'])
+        h=Path(rp.IDENTITIES['AWG1']);h.parent.mkdir(parents=True)
+        h.write_text('constexpr char VERSION[]="0.8.13";\nconstexpr uint32_t BUILD=81301;\n')
+        self.assertEqual(rp.identity('AWG1'),('0.8.13',81301))
+        self.assertEqual(rp.identity('AWG1'),rp.identity('AWG2'))
+
     def test_pmon_unversioned(self):
         self.assertEqual(rp.identity('PMON'),(None,None))
     def test_invalid_version(self):
