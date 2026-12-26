@@ -27,6 +27,10 @@ int main(){Sample a,b;std::string sup="device=SUP1 version=0.5.0 build=50001 arm
  assert(touchPage(HOME,20,54)==AWG1_DETAIL&&touchPage(HOME,300,54)==AWG2_DETAIL&&touchPage(HOME,20,180)==POWER&&touchPage(HOME,300,180)==SUP_DETAIL);
  assert(touchPage(HOME,240,54)==HOME&&touchPage(HOME,300,150)==HOME&&touchPage(WATER,20,80)==WATER&&touchPage(WATER,20,180)==AWG1_DETAIL&&touchPage(WATER,20,182)==WATER&&touchPage(WATER,20,200)==AWG2_DETAIL&&touchPage(AWG2_DETAIL,10,280)==HOME&&touchPage(SYSTEM,25,190)==SYSTEM&&navPage(SUP_DETAIL)==HOME);
  assert(touchPage(HOME,8,54)==HOME&&touchPage(HOME,470,200)==HOME&&touchPage(HOME,300,250)==HOME);
+ assert(touchPage(SYSTEM,18,216)==OTA_MENU&&touchPage(SYSTEM,250,240)==OTA_MENU&&touchPage(SYSTEM,461,252)==OTA_MENU);
+ assert(touchPage(SYSTEM,20,214)==SYSTEM&&touchPage(SYSTEM,462,235)==SYSTEM);
+ assert(touchPage(OTA_MENU,400,70)==SYSTEM&&touchPage(OTA_MENU,25,175)==OTA_MENU&&touchPage(OTA_MENU,25,230)==OTA_MENU);
+ assert(touchPage(OTA_MENU,425,272)==SYSTEM&&navPage(OTA_MENU)==SYSTEM);
  for(int i=0;i<5;i++)assert(touchPage(AWG2_DETAIL,10+92*i,260)==i);
  assert(touchPage(AWG2_DETAIL,469,299)==SYSTEM&&touchPage(AWG2_DETAIL,470,299)==AWG2_DETAIL&&touchPage(AWG2_DETAIL,10,300)==AWG2_DETAIL);
  assert(style::bars(false,-20)==0&&style::bars(true,-50)==4&&style::bars(true,-51)==3&&style::bars(true,-65)==3&&style::bars(true,-66)==2&&style::bars(true,-75)==2&&style::bars(true,-76)==1);
