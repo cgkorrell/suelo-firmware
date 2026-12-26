@@ -162,7 +162,12 @@ const char* systemLabel(int f){switch(f){case 0:return tr("Status","Estado");cas
 void systemField(int d,int f,int x,int y,int lw,int vw,uint32_t now){
  char value[56];systemValue(d,f,now,value,sizeof value);
  lineValue(x,y,lw,systemLabel(f),MUTED,0,PANEL);
- lineValue(x+lw+3,y,vw,value,f==0?(systemOnline(d,now)?GOOD:WARN):INK,0,PANEL);
+ uint16_t color=INK;
+ if(f==0){
+  auto a=systemSample(d,now);
+  color=!systemOnline(d,now)?MUTED:d==4?(displayOK?GOOD:BAD):d==0?(a&&a->fault==1?BAD:a&&a->fault==0?GOOD:WARN):a?stateColor(a->state):WARN;
+ }
+ lineValue(x+lw+3,y,vw,value,color,0,PANEL);
 }
 void systemCard(int d,int x,int y,uint32_t now){
  bool fresh=systemOnline(d,now);uint16_t color=fresh?GOOD:d==4||deviceLink(d,now)==Link::OFFLINE?BAD:WARN;
