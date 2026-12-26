@@ -765,7 +765,7 @@ private:
   void report(){char text[900]{};formatStatus(text,sizeof text);console.print(text);}
   void serviceDiag(){
     switch(diagStep++){
-      case 1: console.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.6 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: console.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.8 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus(console);hx.printStatus(console);break;
       case 9: printAWGControl();break;
@@ -891,7 +891,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))console.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime(console);
     else if(!strcmp(line,"time sync"))console.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.6 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.8 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"inventory")){console.println("JTMP:");tmp.printInventory(console);}
     else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))console.println(calibrationAllowed()&&hx.tare()?"Tare started":"Rejected: confirmed standby and idle HX required");
