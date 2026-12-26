@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [AWG1, AWG2, PMON, SUP1, HMI1]
+        app: [AWG1, PMON, SUP1, HMI1]
 
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +77,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_sup_supervision.cpp -o /tmp/sup-supervision-test
           /tmp/sup-supervision-test
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_sup_schedule.cpp -o /tmp/sup-schedule-test
+          /tmp/sup-schedule-test
           python3 tests/host/test_sup_health_sim.py
           if ! pkg-config --exists openssl; then sudo apt-get update && sudo apt-get install -y libssl-dev; fi
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_sup_health_monitor.cpp -lcrypto -o /tmp/sup-health-test
@@ -115,12 +117,12 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_auto_awg.cpp -o /tmp/awg-auto-test
           /tmp/awg-auto-test
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_awg_mqtt_policy.cpp -o /tmp/awg-mqtt-test
+          /tmp/awg-mqtt-test
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_recovery_inhibit.cpp -o /tmp/recovery-test
           /tmp/recovery-test
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/stubs -Ilibraries/SueloCore/src tests/host/test_zafro.cpp libraries/SueloCore/src/drivers/ZAFRODriver.cpp -o /tmp/zafro-test
           /tmp/zafro-test
-          g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_fan_test_plan.cpp -o /tmp/fan-plan-test
-          /tmp/fan-plan-test
 
       - name: Test temperature calibration and HX711 fault recovery
         run: |
@@ -160,3 +162,25 @@ jobs:
         with:
           name: bench-${{ matrix.app }}
           path: build/${{ matrix.app }}
+
+      # AWG2 is the same compiled image, with a device-specific OTA manifest/provenance.
+      - name: Prepare identical AWG2 artifact
+        if: matrix.app == 'AWG1'
+        run: |
+          mkdir -p build/AWG2
+          cp build/AWG1/AWG1.ino.bin build/AWG2/AWG2.ino.bin
+          for suffix in bootloader.bin partitions.bin merged.bin; do
+            cp "build/AWG1/AWG1.ino.$suffix" "build/AWG2/AWG2.ino.$suffix"
+          done
+          cp build/AWG1/compile.log build/AWG1/toolchain.txt build/AWG2/
+          python3 tools/firmware_size.py build/AWG2 AWG2 | tee build/AWG2/size-report.md
+          cmp build/AWG1/AWG1.ino.bin build/AWG2/AWG2.ino.bin
+          python3 tools/make_ota_manifest.py AWG2 build/AWG2
+          python3 tools/release_provenance.py create AWG2 build/AWG2
+
+      - name: Save identical AWG2 firmware
+        if: matrix.app == 'AWG1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-AWG2
+          path: build/AWG2

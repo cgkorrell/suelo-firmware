@@ -50,6 +50,10 @@ bool GoogleSheetsService::quiesce(){
  if((queue&&uxQueueMessagesWaiting(queue))||pending.load()){gate.store(0);return false;}
  return true;
 }
+bool GoogleSheetsService::quiesceForOta(){
+ int expected=0;
+ return gate.compare_exchange_strong(expected,2);
+}
 bool GoogleSheetsService::enqueueEvent(const CloudOtaEvent& event){if(!ready||!eventQueue||!event.token||!event.outcome)return false;return xQueueOverwrite(eventQueue,&event)==pdPASS;}
 void GoogleSheetsService::entry(void* v){static_cast<GoogleSheetsService*>(v)->run();}
 // Job contexts are valid until SdService::transact returns. No filesystem calls here.
@@ -77,12 +81,20 @@ void GoogleSheetsService::run(){
     bool storage=storageEnabled.load();bool online=ready&&(automatic.load()||force.load())&&network->connected()&&network->clockSynced();
     uint32_t now=millis();bool connected=network->connected();if(connected&&!wasConnected){uploadBackoff.reset();eventBackoff.reset();next=now;nextRead=now;nextEvent=now;}wasConnected=connected;
     if(kick.exchange(false)){nextRead=now;next=now;nextWrite=now;nextCheckpoint=now;draining=true;}
-    auto storageResult=[&](int rc,bool& fault){if(rc==-10)return;fault=rc!=0;storageFault.store(writeFault||readFault||ackFault);if(rc){journalError.store(rc);++journalErrors;Serial.printf("JOURNAL error=%d; retained data not erased\n",rc);}else if(!storageFault.load())journalError.store(0);};
+     auto storageResult=[&](int rc,bool& fault){if(rc==-10)return;
+       fault=rc!=0;storageFault.store(writeFault||readFault||ackFault);
+       if(rc){const int prior=journalError.exchange(rc);++journalErrors;
+         if(rc!=prior)Serial.printf("JOURNAL error=%d; retained data not erased\n",rc);
+       }else if(!storageFault.load())journalError.store(0);
+     };
+     auto retryMs=[](int rc)->uint32_t{
+       return rc==-10?250U:(rc==-20||rc==-32?300000U:30000U);
+     };
     // Checkpoint acknowledged data before reading another durable batch. A failed checkpoint
     // is retried, never interpreted as permission to discard or advance past data.
     if(storage&&awaitingCheckpoint&&int32_t(now-nextCheckpoint)>=0){BatchJob job{&journal,&disk};int rc=sd->transact(ackJob,&job);storageResult(rc,ackFault);
       if(!rc){journalAcked.fetch_add(disk.count);cursorSegment.store(disk.after.segment);cursorOffset.store(disk.after.end);cursorGeneration.store(disk.before.generation+1);awaitingCheckpoint=false;checkpointPending.store(false);draining=disk.count==BATCH;disk.count=0;nextRead=millis()+1000;nextCheckpoint=millis();}
-      else {nextCheckpoint=millis()+(rc==-10?250:30000);if(rc==TelemetryJournal::CONFLICT){
+      else {nextCheckpoint=millis()+retryMs(rc);if(rc==TelemetryJournal::CONFLICT){
         // Card/cursor changed: discard only the volatile ACK reference, never the disk data.
         awaitingCheckpoint=false;checkpointPending.store(false);disk.count=0;nextRead=nextCheckpoint;
       }}
@@ -91,13 +103,13 @@ void GoogleSheetsService::run(){
     if(n&&storage&&int32_t(millis()-nextWrite)>=0){
       AppendJob job{&journal,&fallback[0]};int rc=sd->transact(appendJob,&job);storageResult(rc,writeFault);
       if(!rc){++journalWritten;++sinceRead;journalEmpty.store(false);for(unsigned i=1;i<n;++i)fallback[i-1]=fallback[i];--n;pending.store(n);nextRead=millis();nextWrite=millis();continue;}
-      nextWrite=millis()+(rc==-10?250:30000);
+      nextWrite=millis()+retryMs(rc);
     }
     // Acquisition is independent of internet/time/Sheets enablement. Pop only after confirmed SD write.
     // At most one row per iteration; this bounds monopolization of the filesystem/HTTPS lease.
     if(storage&&!n&&int32_t(millis()-nextWrite)>=0){CloudSample row{};if(xQueuePeek(queue,&row,0)==pdPASS){AppendJob job{&journal,&row};int rc=sd->transact(appendJob,&job);storageResult(rc,writeFault);
       if(!rc){CloudSample removed{};xQueueReceive(queue,&removed,0);++journalWritten;++sinceRead;journalEmpty.store(false);if(sinceRead>=BATCH)nextRead=millis();nextWrite=millis();}
-      else nextWrite=millis()+(rc==-10?250:30000);
+      else nextWrite=millis()+retryMs(rc);
     }}
     if(!online)continue;
     if(storage&&!writeFault&&uxQueueMessagesWaiting(queue))continue;
@@ -124,7 +136,7 @@ void GoogleSheetsService::run(){
           if(ok){uploadBackoff.reset();awaitingCheckpoint=true;checkpointPending.store(true);lastSend=millis();nextCheckpoint=millis();next=millis()+1000;}
           else {next=millis()+uploadBackoff.failure();nextRead=next;}continue;}
         draining=false;nextRead=millis()+60000;
-      }else if(rc==-10){nextRead=millis()+250;continue;}else {nextRead=millis()+30000;}
+      }else if(rc==-10){nextRead=millis()+250;continue;}else {nextRead=millis()+retryMs(rc);}
     }
     if(storage&&!writeFault){
       if(journalEmpty.load()&&!awaitingCheckpoint&&!uxQueueMessagesWaiting(queue))force.store(false);
@@ -161,6 +173,6 @@ bool GoogleSheetsService::post(String& payload,const char* expected){
   if(code==302||code==303){if(!location.startsWith("https://script.googleusercontent.com/macros/echo?")||location.length()>4096){lastHttp.store(-103);return false;}String ignored;code=HttpsTransport::request(location.c_str(),nullptr,response,ignored);}
   lastHttp.store(code);return code==200&&response==expected;
 }
-void GoogleSheetsService::printSyncStatus(){Serial.printf("SYNC storage=%d fault=%d last_error=%d journal_written_boot=%lu journal_acked_boot=%lu fallback_acked_boot=%lu partial_tails_seen=%lu checkpoint_pending=%d journal_scanned=%d journal_empty=%d last_read_count=%lu cursor_generation=%lu cursor_segment=%lu cursor_offset=%lu journal_errors=%lu\n",storageEnabled.load(),storageFault.load(),journalError.load(),(unsigned long)journalWritten.load(),(unsigned long)journalAcked.load(),(unsigned long)fallbackAcked.load(),(unsigned long)partialTails.load(),checkpointPending.load(),journalScanned.load(),journalEmpty.load(),(unsigned long)lastReadCount.load(),(unsigned long)cursorGeneration.load(),(unsigned long)cursorSegment.load(),(unsigned long)cursorOffset.load(),(unsigned long)journalErrors.load());}
-void GoogleSheetsService::printStatus(){Serial.printf("SHEETS_EVENTS attempts=%lu failures=%lu ack_token=%08lx\n",(unsigned long)eventTries.load(),(unsigned long)eventFails.load(),(unsigned long)ackEvent.load());Serial.printf("SHEETS configured=%d enabled=%d pending_reboot=%d queue=%u pending=%lu dropped=%lu unsynced=%lu acked=%lu attempts=%lu failures=%lu in_flight=%d http=%d heap_before=%lu heap_after=%lu min_heap=%lu\n",ready,automatic.load(),pendingReboot,queue?(unsigned)uxQueueMessagesWaiting(queue):0,(unsigned long)pending.load(),(unsigned long)lost.load(),(unsigned long)unsynced.load(),(unsigned long)accepted.load(),(unsigned long)attempts.load(),(unsigned long)failures.load(),inFlight.load(),lastHttp.load(),(unsigned long)heapBefore.load(),(unsigned long)heapAfter.load(),(unsigned long)minHeap.load());printSyncStatus();}
+void GoogleSheetsService::printSyncStatus(Print& out){out.printf("SYNC storage=%d fault=%d last_error=%d journal_written_boot=%lu journal_acked_boot=%lu fallback_acked_boot=%lu partial_tails_seen=%lu checkpoint_pending=%d journal_scanned=%d journal_empty=%d last_read_count=%lu cursor_generation=%lu cursor_segment=%lu cursor_offset=%lu journal_errors=%lu\n",storageEnabled.load(),storageFault.load(),journalError.load(),(unsigned long)journalWritten.load(),(unsigned long)journalAcked.load(),(unsigned long)fallbackAcked.load(),(unsigned long)partialTails.load(),checkpointPending.load(),journalScanned.load(),journalEmpty.load(),(unsigned long)lastReadCount.load(),(unsigned long)cursorGeneration.load(),(unsigned long)cursorSegment.load(),(unsigned long)cursorOffset.load(),(unsigned long)journalErrors.load());}
+void GoogleSheetsService::printStatus(Print& out){out.printf("SHEETS_EVENTS attempts=%lu failures=%lu ack_token=%08lx\n",(unsigned long)eventTries.load(),(unsigned long)eventFails.load(),(unsigned long)ackEvent.load());out.printf("SHEETS configured=%d enabled=%d pending_reboot=%d queue=%u pending=%lu dropped=%lu unsynced=%lu acked=%lu attempts=%lu failures=%lu in_flight=%d http=%d heap_before=%lu heap_after=%lu min_heap=%lu\n",ready,automatic.load(),pendingReboot,queue?(unsigned)uxQueueMessagesWaiting(queue):0,(unsigned long)pending.load(),(unsigned long)lost.load(),(unsigned long)unsynced.load(),(unsigned long)accepted.load(),(unsigned long)attempts.load(),(unsigned long)failures.load(),inFlight.load(),lastHttp.load(),(unsigned long)heapBefore.load(),(unsigned long)heapAfter.load(),(unsigned long)minHeap.load());printSyncStatus(out);}
 }

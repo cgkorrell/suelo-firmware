@@ -17,7 +17,7 @@ struct JournalBatch {
 };
 class TelemetryJournal {
 public:
- enum Error {OK=0, BAD_ID=-301, IO=-302, CORRUPT=-303, FULL=-304, CHECKPOINT=-305, CONFLICT=-306};
+ enum Error {OK=0, BAD_ID=-301, IO=-302, CORRUPT=-303, FULL=-304, CHECKPOINT=-305, CONFLICT=-306, BAD_ROW=-307};
  static constexpr size_t MAX_LINE=768;
  static constexpr uint32_t MAX_SEGMENT=999999,MAX_FILE=1048576;
  bool begin(const char* device);

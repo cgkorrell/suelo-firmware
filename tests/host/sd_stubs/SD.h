@@ -21,10 +21,10 @@ struct File {
  bool isDirectory()const{return dir;}const char* name()const{return "mock";}File openNextFile(){return {};}
 };
 struct MockSD {
- bool failMount=false,mounted=false;unsigned maxFiles=0;bool format=false;uint32_t hz=0;std::map<std::string,std::vector<uint8_t>> files;
+ bool failMount=false,noCard=false,mounted=false;unsigned maxFiles=0;bool format=false;uint32_t hz=0;std::map<std::string,std::vector<uint8_t>> files;
  bool begin(uint8_t,SPIClass&,uint32_t f,const char*,uint8_t m,bool fmt){maxFiles=m;format=fmt;hz=f;return mounted=!failMount;}
  void end(){mounted=false;}
- uint8_t cardType(){return mounted?CARD_SDHC:CARD_NONE;}
+ uint8_t cardType(){return mounted&&!noCard?CARD_SDHC:CARD_NONE;}
  uint64_t totalBytes(){return 29810ULL*1048576;}uint64_t usedBytes(){return 1048576;}uint64_t cardSize(){return 29818ULL*1048576;}
  bool exists(const char* p){return files.count(p);}
  File open(const char* p,const char* mode="r"){if(!mounted)return {};if(!strcmp(p,"/"))return {nullptr,0,true};if(!strcmp(mode,"w")){files[p].clear();return {&files[p]};}if(!strcmp(mode,"a")){bool fresh=!files.count(p);auto& b=files[p];return {&b,b.size(),false,fresh&&staleNewAppendSize};}auto i=files.find(p);if(i==files.end())return {};return {&i->second};}

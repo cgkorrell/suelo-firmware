@@ -24,4 +24,5 @@ inline uint32_t fakeMillis=0;
 inline uint32_t millis(){return fakeMillis;}
 inline void pinMode(int,int){}inline void digitalWrite(int,int){}
 struct MockESP{uint32_t getFreeHeap(){return 100000;}uint32_t getMinFreeHeap(){return 40000;}};inline MockESP ESP;
-struct MockSerial{template<class... A>void printf(const char*,A...){}void println(const char*){}};inline MockSerial Serial;
+struct Print{template<class... A>void printf(const char*,A...){}void println(const char*){}};
+struct MockSerial:Print{};inline MockSerial Serial;

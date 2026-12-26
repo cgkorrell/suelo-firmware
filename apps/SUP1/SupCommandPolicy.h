@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #include <string.h>
 
 namespace supcmd {
@@ -29,18 +30,16 @@ inline char* nextWord(char* end) {
 inline void trimEnd(char* s) {
   size_t n=strlen(s); while(n && s[n-1]==' ') s[--n]=0;
 }
-// Only command words are case-folded. Credential values, LAN keys and tokens
-// are never case-folded. Preserve the exact Wi-Fi/MQTT value after its separator.
+// Only command words are case-folded. Credential values and LAN keys are
+// never case-folded. Preserve the exact Wi-Fi/MQTT value after its separator.
 inline void normalize(char* s) {
   char* start=s; while (*start==' ') ++start;
   if (start!=s) memmove(s,start,strlen(start)+1);
   char* first=lowerWord(s);
   if (!*first) return;
-  const bool reboot=wordIs(s,first,"reboot");
   const bool config=wordIs(s,first,"wifi") || wordIs(s,first,"mqtt");
   const bool ota=wordIs(s,first,"ota"), health=wordIs(s,first,"health");
   char* second=nextWord(first);
-  if (reboot) { trimEnd(s); return; } // second word is a maintenance token
   char* end=lowerWord(second);
   if (config) return; // including empty or space-containing password values
   if (*end) {
@@ -50,12 +49,12 @@ inline void normalize(char* s) {
   }
   trimEnd(s);
 }
-// Input has been normalized. Return a channel only for a complete target word.
-// The token is compared separately, byte-for-byte, by the caller.
-inline int resetTarget(const char* s, const char*& token) {
-  token=nullptr;
-  if (!strncmp(s,"reset awg1 ",11)) { token=s+11; return 0; }
-  if (!strncmp(s,"reset awg2 ",11)) { token=s+11; return 1; }
-  return -1;
+// Identical printable command-line limit for USB and MQTT; no per-command token.
+inline bool copyMqtt(const uint8_t* payload,size_t length,char* out,size_t capacity) {
+  if(!payload||!out||!length||length>=capacity)return false;
+  for(size_t i=0;i<length;i++)if(payload[i]<32||payload[i]>126)return false;
+  memcpy(out,payload,length);out[length]=0;
+  normalize(out);
+  return out[0]!=0;
 }
 }

@@ -57,5 +57,10 @@ int main(){
   mockTime+=3000000;d.update();assert(!d.isOnline());inject(d,b);assert(d.isOnline()&&!d.isArmed());
   // Explicit communication-loss fallback sends no further heartbeat and cannot re-arm.
   d.muteForFault();assert(d.txMuted());size_t mutedCount=txEdges.size();mockTime+=8000000;d.update();assert(txEdges.size()==mutedCount);inject(d,b);assert(d.isOnline()&&!d.arm());assert(txEdges.size()==mutedCount);
+  // Explicit AUTO recovery is different from ordinary arm. It requires fresh
+  // known status and prioritizes inhibit before sending any periodic heartbeat.
+  b[5]=0x82;b[6]=4;b[10]=0x40;inject(d,b);
+  assert(d.txMuted()&&!d.arm());assert(d.rearmForRecovery()&&!d.txMuted()&&d.isArmed());
+  d.update();assert(lastTx()[1]==0x6c);pair(d);b[6]=0;b[10]=0xe0;inject(d,b);assert(!d.isBusy()&&d.getStatus().inhibited&&!d.getStatus().relayReported);
   std::puts("PASS: waveform, all command retries, three-retry exhaustion, priority inhibit, no blind toggles, stale/recovery");
 }

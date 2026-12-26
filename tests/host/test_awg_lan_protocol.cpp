@@ -17,6 +17,27 @@ int main(){
  assert(healthBody(body,sizeof body,"AWG2",nonce,boot,10,s,101));assert(sign(key,body,out,sizeof out));
  suphealth::Monitor monitor;assert(monitor.configure(1,"192.168.1.10",keyhex));auto& peer=monitor.t[1];peer.waiting=true;peer.sent=100;strcpy(peer.challenge,nonce);
  monitor.accept(out,IPAddress(192,168,1,10),101);assert(peer.accepted==1&&peer.state==suphealth::HealthState::OK&&peer.requests==0&&!strcmp(peer.boot,boot));
+ s.production=Production::READY;s.operatingSeconds=125;
+ assert(healthBody(body,sizeof body,"AWG2",nonce,boot,11,s,102));assert(sign(key,body,out,sizeof out));
+ peer.waiting=true;peer.sent=102;strcpy(peer.challenge,nonce);
+ monitor.accept(out,IPAddress(192,168,1,10),103);assert(peer.accepted==2&&peer.production==suphealth::Production::READY&&peer.operatingSeconds==125);
+ for(auto state:{Production::STARTING,Production::STOPPING}){
+  s.production=state;assert(healthBody(body,sizeof body,"AWG2",nonce,boot,12,s,105));assert(sign(key,body,out,sizeof out));
+  peer.waiting=true;peer.sent=105;strcpy(peer.challenge,nonce);monitor.accept(out,IPAddress(192,168,1,10),106);
+  assert(peer.production==(state==Production::STARTING?suphealth::Production::STARTING:suphealth::Production::STOPPING));
+ }
+ s.production=Production::READY;
+ CommandChallenge gate;gate.issue(nonce,100,11);
+ snprintf(body,sizeof body,"SUPH1 C AWG2 %s %s 11 start",nonce,boot);assert(sign(key,body,out,sizeof out));
+ assert(gate.consume(out,strlen(out),"AWG1",boot,key,101)==Request::NONE);
+ assert(gate.consume(out,strlen(out),"AWG2",nonce,key,101)==Request::NONE);
+ assert(gate.consume(out,strlen(out),"AWG2",boot,key,5100)==Request::NONE);
+ out[strlen(out)-1]^=1;assert(gate.consume(out,strlen(out),"AWG2",boot,key,101)==Request::NONE);out[strlen(out)-1]^=1;
+ assert(gate.consume(out,strlen(out),"AWG2",boot,key,101)==Request::START);
+ assert(gate.consume(out,strlen(out),"AWG2",boot,key,102)==Request::NONE);
+ gate.issue(nonce,103,11);assert(gate.consume(out,strlen(out),"AWG2",boot,key,104)==Request::NONE);
+ gate.issue(nonce,105,12);assert(gate.consume(out,strlen(out),"AWG2",boot,key,106)==Request::NONE);
+ gate.issue(nonce,200,13);snprintf(body,sizeof body,"SUPH1 C AWG2 %s %s 13 stop",nonce,boot);assert(sign(key,body,out,sizeof out));assert(gate.consume(out,strlen(out),"AWG2",boot,key,201)==Request::STOP);
  s.standby=false;assert(!strcmp(healthState(s,101),"BUSY"));s.standby=true;s.fault=true;assert(!strcmp(healthState(s,101),"BUSY"));s.fault=false;assert(!strcmp(healthState(s,4000),"BUSY"));assert(!fresh(s,4000));
  s.hxGrams=1250;assert(hmiBody(body,sizeof body,"AWG2",nonce,"0.6.0",60001,10,s,101));assert(strstr(body," hx_g=1250")&&!strstr(body,"water_ml_today="));assert(sign(key,body,out,sizeof out));
  assert(hmi::hmac(key,body,tag));assert(!strcmp(strrchr(out,' ')+1,tag));

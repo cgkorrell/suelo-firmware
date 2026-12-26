@@ -2,6 +2,7 @@
 #include <cassert>
 #include "../../apps/SUP1/SupCommandPolicy.h"
 #include <iostream>
+#include <string>
 int main(){using namespace suphealth;
  using namespace supcmd;
  for(uint32_t mask=0;mask<4;++mask){
@@ -19,15 +20,26 @@ int main(){using namespace suphealth;
    NormCase{"LAN PEER 192.168.1.219 AbC","lan peer 192.168.1.219 AbC"},
    NormCase{"WIFI SSID  My WiFi ","wifi ssid  My WiFi "},NormCase{"WIFI PASSWORD ","wifi password "},
    NormCase{"MQTT PASSWORD PaSS WoRd ","mqtt password PaSS WoRd "},
-   NormCase{"REBOOT AbC ","reboot AbC"},NormCase{"FAULT CLEAR AbC ","fault clear AbC"},
-   NormCase{"POLICY OFF AbC ","policy off AbC"},NormCase{"POLICY AWG2 AbC ","policy awg2 AbC"}}){
+   NormCase{"REBOOT ","reboot"},NormCase{"RESET AWG1 ","reset awg1"},
+   NormCase{"FAULT CLEAR ","fault clear"},NormCase{"POLICY OFF ","policy off"}}){
    char line[256];strcpy(line,c.input);normalize(line);assert(!strcmp(line,c.expected));
  }
- const char* token=nullptr;
- assert(resetTarget("reset awg1 AbC",token)==0&&!strcmp(token,"AbC"));
- assert(strcmp(token,"abc")); // case-sensitive token, unlike command words
- assert(resetTarget("reset awg2 abc",token)==1&&!strcmp(token,"abc"));
- for(auto s:{"reset awg1","reset awg10 abc","reset awg3 abc","resetboth abc","reset awg2x abc"})assert(resetTarget(s,token)==-1&&!token);
+ char mqttText[256]{};
+ for(const char* cmd:{"status","diag","help","arm","disarm","reset awg1","reset awg2",
+       "policy both","fault clear","ota update","ota acknowledge","fan duty 50",
+       "health clear awg1","schedule sim 50 300 100","wifi password Secret Value"}) {
+   auto n=strlen(cmd);
+   assert(copyMqtt((const uint8_t*)cmd,n,mqttText,sizeof mqttText));
+   char usbText[256]{};strcpy(usbText,cmd);normalize(usbText);
+   assert(!strcmp(mqttText,usbText));
+ }
+ const char* malformed="reset awg1\n";
+ assert(!copyMqtt((const uint8_t*)malformed,strlen(malformed),mqttText,sizeof mqttText));
+ assert(!copyMqtt((const uint8_t*)"",0,mqttText,sizeof mqttText));
+ assert(!copyMqtt((const uint8_t*)"  ",2,mqttText,sizeof mqttText));
+ assert(!copyMqtt((const uint8_t*)"stop\0reset",10,mqttText,sizeof mqttText));
+ std::string oversized(256,'A');
+ assert(!copyMqtt((const uint8_t*)oversized.data(),oversized.size(),mqttText,sizeof mqttText));
 
  RecoveryInputs good{true,true,true,true,true,true,true,true,true,true,true};assert(recoverySafe(good));
  bool RecoveryInputs::*fields[]={&RecoveryInputs::enabled,&RecoveryInputs::hardware,&RecoveryInputs::storage,&RecoveryInputs::otaIdle,&RecoveryInputs::disarmed,&RecoveryInputs::resting,&RecoveryInputs::stableRest,&RecoveryInputs::startup,&RecoveryInputs::clean,&RecoveryInputs::notMaintenance,&RecoveryInputs::noFlight};
@@ -45,5 +57,5 @@ int main(){using namespace suphealth;
  assert(bootResult(true,true,true,true,false)==BootResult::VERIFIED);
  assert(bootResult(true,true,true,false,true)==BootResult::TIMEOUT);assert(bootResult(true,true,true,true,true)==BootResult::TIMEOUT);
  assert(expired(10,UINT32_MAX-9,20));assert(!expired(9,UINT32_MAX-9,20));
- std::cout<<"PASS target policy, command normalization, reset parsing, recovery interlocks, strict fault allowlist, one-shot watchdog predicates, boot results, clock wrap\n";
+ std::cout<<"PASS target policy, command normalization, MQTT/USB command parity, recovery interlocks, strict fault allowlist, one-shot watchdog predicates, boot results, clock wrap\n";
 }

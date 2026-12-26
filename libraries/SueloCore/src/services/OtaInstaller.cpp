@@ -91,5 +91,5 @@ void OtaInstaller::run(){for(;;){
  HttpsTransport::release();after.store(ESP.getFreeHeap());error.store(result);phase.store(result==0?VERIFIED:FAILED);
 }}
 bool OtaInstaller::activate(){return state()==VERIFIED&&allowed()&&destination&&esp_ota_set_boot_partition(destination)==ESP_OK;}
-void OtaInstaller::status(){Serial.printf("OTA_INSTALL phase=%d bytes=%lu error=%d heap_before=%lu heap_after=%lu\n",phase.load(),(unsigned long)written.load(),error.load(),(unsigned long)before.load(),(unsigned long)after.load());}
+void OtaInstaller::status(Print& out){out.printf("OTA_INSTALL phase=%d bytes=%lu error=%d heap_before=%lu heap_after=%lu\n",phase.load(),(unsigned long)written.load(),error.load(),(unsigned long)before.load(),(unsigned long)after.load());}
 }

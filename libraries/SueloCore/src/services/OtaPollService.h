@@ -18,7 +18,11 @@ public:
   int lastHttp();
   void enable(bool on){automatic.store(on);force.store(on);}
   bool check(){if(!worker)return false;force.store(true);return true;}
-  void printStatus();
+  // AWG and SUP1: one explicit request, no automatic retry or overlap.
+  bool requestOnce(){uint8_t idle=0;return worker&&once.compare_exchange_strong(idle,1);}
+  bool oncePending() const{return once.load()!=0;}
+  void cancelOnce(){uint8_t queued=1;once.compare_exchange_strong(queued,0);}
+  void printStatus(Print& out=Serial);
   uint8_t stateCode();
   bool enabled() const{return automatic.load();}
   bool newer(OtaManifest& out);
@@ -30,6 +34,7 @@ private:
   bool start(const char* device,const char* version,uint32_t build);
   ConnectivityService* network=nullptr;QueueHandle_t snapshots=nullptr;TaskHandle_t worker=nullptr;
   std::atomic<bool> automatic{true},force{false};
+  std::atomic<uint8_t> once{0}; // idle, queued, running
   static void entry(void*);void run();
 };
 }

@@ -25,7 +25,7 @@ bool fresh(){return have && millis()-last<STALE;} bool on(){return st[5]==0x82;}
 int fan(){if(st[4]==0x24&& (st[8]&0x7f)==0x21)return 0;if(st[4]==0x22&&(st[8]&0x7f)==0x22)return 1;if(st[4]==0x21&&(st[8]&0x7f)==0x24)return 2;return -1;}
 const char* mode(){switch(st[7]){case 1:return "AUTO";case 2:return "DRY";case 4:return "BASEMENT";case 8:return "LIVING ROOM";case 16:return "CONTINUOUS";default:return "UNKNOWN";}}
 const char* fans[3]={"LOW","MEDIUM","HIGH"};
-void status(){if(!fresh()){Serial.println("STATUS STALE/UNKNOWN");return;}int f=fan();Serial.printf("STATE power=%s mode=%s fan=%s relay_reported=%d inhibit=%d lockout_flag=%d permission=%d RH=%u target=%u B07=%02X B11=%02X bucket_candidate=%d\n",on()?"ON":standby()?"OFF":"UNKNOWN",mode(),on()&&f>=0?fans[f]:"INACTIVE/UNKNOWN",relay(),inhibit(),lockout(),!!(st[10]&64),st[12],st[11],st[6],st[10],!!(st[9]&16));}
+void status(Print& out=Serial){if(!fresh()){out.println("STATUS STALE/UNKNOWN");return;}int f=fan();out.printf("STATE power=%s mode=%s fan=%s relay_reported=%d inhibit=%d lockout_flag=%d permission=%d RH=%u target=%u B07=%02X B11=%02X bucket_candidate=%d\n",on()?"ON":standby()?"OFF":"UNKNOWN",mode(),on()&&f>=0?fans[f]:"INACTIVE/UNKNOWN",relay(),inhibit(),lockout(),!!(st[10]&64),st[12],st[11],st[6],st[10],!!(st[9]&16));}
 bool near(float a,float b,float tol){return fabsf(a-b)<tol;}
 void finish(){if(!count)return;bool ok=!overflow&&(count==292||count==294)&&frame[0].level==0;uint8_t b[18]={};float t=0;if(ok){t=(uint32_t)(frame[1].t-frame[0].t)/18.0f;ok=t>=230&&t<=280&&near((uint32_t)(frame[2].t-frame[1].t)/t,9,1.5);}
 if(ok){for(unsigned k=0;k<144;k++){unsigned j=2+2*k;float a=(uint32_t)(frame[j+1].t-frame[j].t)/t,c=(uint32_t)(frame[j+2].t-frame[j+1].t)/t;bool z=near(c,1,.55),o=near(c,3,.75);if(frame[j].level!=0||frame[j+1].level!=1||!near(a,1,.55)||(!z&&!o)){ok=false;break;}b[k/8]=(b[k/8]<<1)|o;} }
@@ -81,6 +81,15 @@ public:
   // not confirmation of physical compressor shutdown; explicit reboot to recover.
   void muteForFault(){if(pairAt||heartbeatMuted)return;disarm();heartbeatMuted=true;Serial.println("ZAF TX MUTED: link-loss fallback requested; verify physical standby");}
   bool txMuted()const{return heartbeatMuted;}
+  // Only the active AUTO recovery sequence calls this after fresh known status.
+  // If still powered and not safely inhibited, the first native goal is inhibit,
+  // ahead of the next periodic heartbeat. Never resumes after an arbitrary fault.
+  bool rearmForRecovery(){
+    if(!fresh()||(!on()&&!standby())||isBusy())return false;
+    heartbeatMuted=false;armed=true;failed=false;
+    if(on()&&(!inhibit()||relay()))wantInhibit=1;
+    return true;
+  }
   bool ready(){return armed&&fresh()&&!isBusy();}
   bool togglePower(){return ready()&&(on()||standby())&&enqueue(0x69);}
   bool cycleFanSpeed(){return ready()&&on()&&enqueue(0x67);}
@@ -99,7 +108,7 @@ public:
   struct Status {bool valid,powerKnown,powerOn,relayReported,inhibited,permission,lockout,bucketCandidate,defrostIndicatorCandidate;int fanSpeed;uint8_t mode,humidity,targetHumidity;uint32_t ageMs;uint8_t raw[18];};
   Status getStatus(){Status v{};v.valid=fresh();v.powerKnown=v.valid&&(on()||standby());v.powerOn=v.valid&&on();v.relayReported=v.valid&&relay();v.inhibited=v.valid&&inhibit();v.permission=v.valid&&!!(st[10]&64);v.lockout=v.valid&&lockout();v.bucketCandidate=v.valid&&!!(st[9]&16);v.defrostIndicatorCandidate=v.valid&&!!(st[3]&4);v.fanSpeed=v.valid&&on()?fan():-1;v.mode=v.valid?st[7]:0;v.humidity=st[12];v.targetHumidity=st[11];v.ageMs=have?millis()-last:UINT32_MAX;memcpy(v.raw,st,18);return v;}
   void setRawLoggingEnabled(bool enable){verbose=enable;}
-  void printStatus(){status();if(fresh())Serial.printf("status_age_ms=%lu defrost_indicator_candidate=%d\n",(unsigned long)(millis()-last),!!(st[3]&4));Serial.printf("good=%lu bad=%lu dropped=%lu TX=%lu armed=%d fault=%d busy=%d heartbeat_muted=%d\n",(unsigned long)good,(unsigned long)bad,(unsigned long)drops,(unsigned long)sent,armed,failed,isBusy(),heartbeatMuted);Serial.printf("ZAF_COMMANDS ack=%lu timeouts=%lu retries=%lu recovered=%lu exhausted=%lu ack_max_ms=%lu\n",(unsigned long)ackCount,(unsigned long)timeoutCount,(unsigned long)retryCount,(unsigned long)recoveredCount,(unsigned long)exhaustedCount,(unsigned long)ackMax);}
+  void printStatus(Print& out=Serial){status(out);if(fresh())out.printf("status_age_ms=%lu defrost_indicator_candidate=%d\n",(unsigned long)(millis()-last),!!(st[3]&4));out.printf("good=%lu bad=%lu dropped=%lu TX=%lu armed=%d fault=%d busy=%d heartbeat_muted=%d\n",(unsigned long)good,(unsigned long)bad,(unsigned long)drops,(unsigned long)sent,armed,failed,isBusy(),heartbeatMuted);out.printf("ZAF_COMMANDS ack=%lu timeouts=%lu retries=%lu recovered=%lu exhausted=%lu ack_max_ms=%lu\n",(unsigned long)ackCount,(unsigned long)timeoutCount,(unsigned long)retryCount,(unsigned long)recoveredCount,(unsigned long)exhaustedCount,(unsigned long)ackMax);}
   // No light or direct auto-humidity command; UI removed.
 };
 

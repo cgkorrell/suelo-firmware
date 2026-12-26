@@ -32,6 +32,6 @@ assert.equal(post({...base,v:2,firmware:'0.4.0-rc1',build:40001,rows:[[...legacy
 console.log('PASS v3: v2 migration, original row preservation, unknown UTC, mixed firmware builds, 64-bit uptime, >100-row lost-ACK replay, partial overlap, validation, v1/v2 compatibility');
 
 // New supervisor states preserve the existing 35-column schema and legacy rows.
-for (let state=4;state<=9;state++){let a=row(300+state);a[26]=state;a[28]='0.5.0-rc1';a[29]=50001;assert.equal(post({...base,rows:[a]}),'OK:'+a[0]+':1');assert.equal(tables.AWG1.data.at(-1)[28],['AUTO_WAIT','AUTO_STARTING','AUTO_RUN','AUTO_DEFROST','AUTO_FAULT','AUTO_STOPPING'][state-4]);}
-let badState=row(399);badState[26]=10;assert.equal(post({...base,rows:[badState]}),'ERR:schema');
+for (let state=4;state<=10;state++){let a=row(300+state);a[26]=state;a[28]='0.5.0-rc1';a[29]=50001;assert.equal(post({...base,rows:[a]}),'OK:'+a[0]+':1');assert.equal(tables.AWG1.data.at(-1)[28],['AUTO_WAIT','AUTO_STARTING','AUTO_RUN','AUTO_DEFROST','AUTO_FAULT','AUTO_STOPPING','AUTO_RECOVER'][state-4]);}
+let badState=row(399);badState[26]=11;assert.equal(post({...base,rows:[badState]}),'ERR:schema');
 console.log('PASS autonomous state schema extension');

@@ -1,6 +1,5 @@
 #pragma once
-// As-built 2026-12-04. Negative pin = deliberately disabled.
+// Final user-supplied AWG rev2 drawing, Dec 14. Same board for both identities.
 namespace Pins {constexpr bool VERIFIED=true;
-constexpr int SDA=21,SCL=22,JTMP=25,JFAN=-1,HX_DAT=36,HX_CLK=18,FAN=16,TIP=-1,SD_CS=4,SD_CLK=14,SD_MOSI=13,SD_MISO=17,ZAF_TX=32,ZAF_RX=35;
-// AWG1 JFAN physically connected to GPIO19, deferred. No UI/relay GPIO.
+constexpr int SDA=17,SCL=16,JTMP=25,HX_DAT=14,HX_CLK=13,SD_CS=22,SD_CLK=18,SD_MOSI=23,SD_MISO=19,ZAF_TX=32,ZAF_RX=35;
 }

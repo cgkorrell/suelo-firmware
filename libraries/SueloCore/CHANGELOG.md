@@ -1,3 +1,76 @@
+## 0.10.8 — explicit production transition status
+- STARTING reports an accepted production request awaiting startup or native restart permission; STOPPING reports accepted inhibit, LOW post-run, and native standby. Reuse the authenticated heartbeat and HMI state field. HMI continues labeling active production RUNNING. No actuator, compressor-protection, or command wire changes.
+
+## 0.10.7 — journal recovery state compatibility
+- Accept AUTO_RECOVER (10) in journal encode/decode; distinguish invalid telemetry (-307) from device mismatch (-301). No SD or native control changes.
+
+## 0.10.6 — accept healthy native startup without cycling
+- Following explicit production start or our own power-on after qualified standby dwell, accept an already-running native compressor when required sensors, native permission/lockout, mode/fan and inhibition state are healthy. Configure CONTINUOUS/HIGH without deliberately inhibiting/releasing. If the native mode change itself stops the compressor, use existing inhibited WAIT. Use native permission and lockout for normal standby power-on, compressor release and post-thaw drainage; no duplicate local 200 s qualification. Retain configurable off-time fallback only after unexpected OFF or lost native status when native lockout has not been observed; observing OFF relay with lockout active and permission withheld removes the duplicate wait. A fallback satisfied before native power-on is not repeated. Unknown-link recovery inhibition, thaw/drain, confirmed protection and normal stop post-run retained. No automatic production request on ESP boot. No protocol timing changes.
+
+## 0.10.5 — autonomous native recovery
+- Unexpected native OFF/unknown-power and otherwise non-safety mode/fan anomalies require at least five distinct observed decoded frames spanning at least 3 s, with normal or different status resetting qualification. Confirmed native OFF or stale native status during AUTO enters local AUTO_RECOVER rather than permanent immediate fault. Existing six-second status freshness, inhibit/mute fallback, thermal protection, and native ACK checks retained.
+- AUTO_RECOVER is reported as STANDBY while local production remains requested. Fresh known status is required before rearming; if still ON and not inhibited, the first native goal is inhibition. Confirm uninterrupted native standby for the full configured off dwell and native permission before power ON; reapply the normal inhibited WAIT before release. Also defer an explicit start from uninhibited standby. Bound recovery to three attempts per production request, replenished after 15 min stable RUN, and min-off + 300 s per recovery episode. No blind toggle/release or automatic recovery from confirmed HOT/inhibit/command faults. Explicit STOP cancels recovery; SUP STOP cannot clear a hard fault. USB/SUP1/MQTT source logged on every production request. An interrupted defrost resumes full thaw/drain qualification after recovery. STOP while a recovery power-on is outstanding waits for its result and does not trip merely because standby persists. No waveform changes.
+
+## 0.10.4 — normal shutdown LOW airflow
+- Start the default 60 s post-run only after native inhibit, relay OFF and LOW fan confirmed; then native standby. If fan goal fails, explicitly report incomplete post-run and request standby with inhibition retained. Existing stop timeout includes the post-run interval. `auto set stop_postrun_s 10..300` is volatile.
+- Keep LOW during ordinary AUTO WAIT and auto-off inhibition; restore production fan and mode before release, with existing 200 s dwell and native permission/lockout. LOW fan-only goal is allowed while inhibited during native lockout; connected hardware behavior needs verification. Defrost and fault protection unchanged.
+
+## 0.10.3 — slow HX711 acquisition
+- Read at most once per second, without changing hardware RATE. Remove early-ready timing rejection; retain invalid-word, missing busy transition, repeated code and ready timeout checks, automatic recovery and NVS calibration. Eight accepted samples for tare/calibration, normally about eight seconds. Remove obsolete fast diagnostic counter.
+
+## 0.10.2 — bind production request to heartbeat uptime
+- Include existing signed response uptime in the SUP production command; accept once per uptime second, including duplicate query/reconnect cases. Older monitor-only health remains compatible. SUP1 80301 required for production requests to AWG 80201. Report pending production transitions and allow ordinary native stop despite an OTA failure latch.
+
+## 0.10.1 — explicit AWG production requests
+- Common start/stop from USB, authenticated MQTT and SUP challenge response. Native power, inhibit, off dwell and standby remain acknowledged local operations. Coarse production and confirmed relay seconds per boot added to existing heartbeat. Safe manual reboot/reset and explicit isolated USB bench reboot.
+- Remove inactive AWG external PWM, earth and intake command paths; preserve NVS and Sheets schema placeholders. Inventory distinguishes pending conversions. No SUP/HMI behavior change required for existing links.
+
+## 0.10.0 — common AWG rev2 commissioning
+- Remove intake demand and temperature-driven fan choice from autonomous policy. Retain local evaporator/hot sensor qualification, native compressor dwell, recovery, defrost and drain; normal internal fan HIGH with existing override.
+- One exhaust SHT on fixed rev2 I2C pins, probe 0x44/0x45; preserve missing legacy telemetry fields and NVS layout. Common identity provisioned via USB before driver initialization.
+
+## 0.9.9 — SUP1 earth sensor fault isolation
+- Keep broadcast conversion for a clean powered bus and existing JTMP AWG behavior. On JFAN only, a mixed/unclean scan now permits individual nonblocking conversion of externally powered probes; unsupported-power probes remain invalid. Preserve CRC, range, role uniqueness and conversion-complete checks.
+
+## 0.9.8 — SUP1(r2) integration candidate
+- SUP1 uses explicit one-shot OTA requests, sharing the existing TLS memory lease with MQTT. HMI polling unchanged.
+- Expose SDCardDriver end() to release card resources after SUP1 logging. No new storage service.
+
+## 0.9.7 — AWG consolidation development
+- Retire the temporary 60-minute native fan stress test and its associated test-only exclusion conditions; preserve manual native fan commands, compressor controls, recovery and maintenance guards.
+- Development change only; no new AWG release or hardware qualification implied.
+
+## 0.9.6 — AWG command-driven OTA
+- Remove AWG periodic polling, persistent auto-install opt-in and scheduling. SUP1/HMI1 polling remains unchanged.
+- One explicit `ota update` request fetches a fresh manifest and, if newer, enters existing maintenance only after confirmed compressor-off manual state at request and install time. No automatic retry or delayed install; pending request expires in 60 seconds. `ota check` is read-only with respect to equipment; `ota cancel` cancels a pending local request, not an active flash.
+- Report OTA result in existing status. Keep 0.9.5 shared TLS memory and GitHub CA corrections.
+
+## 0.9.5 — AWG on-demand OTA and shared TLS memory
+- AWG polling off by default, explicit auto opt-in preserved, optional polling every 15 minutes. Token-gated MQTT OTA check/update reuse the local dispatcher and native installation guards.
+- HTTPS requests briefly pause AWG MQTT and release TLS memory before starting; MQTT reconnects after the existing shared lease is released. SD does not require MQTT disconnection.
+- Replace broad GitHub trust store with Let's Encrypt X1/X2/YR/YE roots. Keep TLS verification and firmware hash/image validation.
+
+## 0.9.4 — AWG MQTT integration candidate
+- Restore the direct SUP1/standalone-probe MQTT connection sequence; remove explicit TLS preconnect and short-write tracing.
+- Run the existing MQTT worker on core 1 at priority 1 (Arduino loop scheduling context), retaining the receive-poll yield, HTTPS handshake lease and control-loop command dispatch. No changes to credentials, CA, command policy or OTA.
+
+## 0.9.3 — AWG MQTT watchdog fix
+- Yield one FreeRTOS tick when the TLS receive buffer is empty, preventing PubSubClient 2.8 CONNECT busy polling from starving the core-0 idle task. Keep the task watchdog enabled.
+- Log short TLS writes without logging credentials or packet contents. No changes to broker, trust anchors, native control, or OTA.
+
+## 0.9.2 — AWG MQTT staged connection
+- Establish and report the verified TLS connection separately from MQTT CONNECT/CONNACK, with timings and heap at TLS success.
+- Match SUP1's five-second MQTT socket timeout. Preserve existing CA, broker, credentials, command guards and OTA behavior.
+
+## 0.9.1 — AWG MQTT connection diagnostics
+- Reapply broker CA and handshake timeout after stopping TLS before each MQTT connection attempt, matching SUP1.
+- Report connection phase, attempt count, MQTT state and TLS error without exposing credentials. No change to command authorization or native control policy.
+
+## 0.9.0 — direct AWG MQTT control candidate
+- Optional per-device TLS MQTT worker; local-only credential provisioning, clean sessions, expiring one-use command tokens and a narrow command allowlist.
+- Dispatch only on the existing AWG control loop; preserve native actuator, recovery, AUTO and OTA guards. Remote status distinguishes stale/unknown equipment and dispatch from confirmed state.
+- AWG2 first hardware qualification; no automatic restart or SUP1/HMI1 changes. WP1 remains separate.
+
 ## 0.8.0 — multi-device monitoring candidate
 - Extend read-only LAN telemetry with independently valid AWG measurements and SUP1 supervision snapshots.
 - Enable AWG1 LAN monitoring; retain all existing standby, actuator and restart guards. SUP1 serves HMI only.
