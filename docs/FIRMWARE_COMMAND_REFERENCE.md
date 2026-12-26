@@ -273,7 +273,7 @@ Compilation, bench validation, field validation and publication are separate sta
 | `touch cal` | Interactive touchscreen calibration; requires working display; saves orientation-specific calibration if NVS succeeds. |
 | `touch status` | Report calibrated/not calibrated. |
 
-HMI is read-only for equipment; no start/stop/reset controls. During OTA busy state configuration is rejected. Starting with HMI1 v0.3.3, System > Firmware update opens a dedicated touchscreen menu with full-width Check updates and Install update targets, update status and Back. The existing on-demand OTA routines and safety checks are unchanged; publishing the OTA manifest remains a separate explicit action.
+HMI is read-only for equipment; no start/stop/reset controls. During OTA busy state configuration is rejected. HMI1 v0.3.4 System screen has four selectable panels (AWG1, AWG2, SUP1, HMI1) with the same live status/version/build/IP/uptime fields, each opening its own information screen. Remote IP comes only from HMI1's saved authenticated LAN peer address; “—” means unknown, not inferred from MQTT. HMI1 IP comes from its Wi-Fi interface. Four equal System controls are dim sun, brighter sun, ESP/ENG and FW Update, with FW Update opening the existing separate check/install submenu. Bottom Home/Water/Power/Events/System navigation uses icon-only touch tabs. The OTA verification and installation logic remains unchanged.
 
 ## 12. Native ZAFRO maintenance (AWG)
 

@@ -113,13 +113,85 @@ int32_t hours10(int32_t s){return s==INT32_MIN?s:lround(s/360.0);}
 void compactMetric(int x,int y,int w,const char* label,int32_t v,int div,const char* unit){char b[48];lineValue(x,y,w,label,MUTED,0,PANEL);fmtMetric(b,sizeof b,v,div,unit);lineValue(x,y+13,w,b,v==INT32_MIN?MUTED:INK,1,PANEL);}
 void waterRow(int y,const Sample& a){char b[100],x[24],z[24],w[24];fmtMetric(x,sizeof x,a.reservoirMl,1000,"L");fmtMetric(z,sizeof z,a.waterMl,1000,"L");fmtMetric(w,sizeof w,a.water24hMl,1000,"L");snprintf(b,sizeof b,"Res: %s  Today: %s  24h: %s",x,z,w);lineValue(20,y+21,440,b,INK,1,PANEL);int32_t rates[]={a.rate5m,a.rate1h,a.rate24h};char* out[]={x,z,w};for(int i=0;i<3;i++){if(rates[i]==INT32_MIN)snprintf(out[i],24,"—");else snprintf(out[i],24,"%.2f",rates[i]/1000.0);}snprintf(b,sizeof b,"5m/1h/24h: %s / %s / %s L/h",x,z,w);lineValue(20,y+42,440,b,INK,1,PANEL);}
 void titleAt(const char* s){textAt(12,50,s,INK,2,456,BG);}
+
+// Icons drawn directly with LovyanGFX primitives, no new image/font assets.
+constexpr uint16_t SYS_BLUE=style::rgb(28,106,206),SYS_LIGHT=style::rgb(227,239,250);
+void iconAt(int icon,int x,int y,uint16_t c,bool solid=false){
+ switch(icon){
+ case 0: // home
+  lcd.drawLine(x-10,y,x,y-10,c);lcd.drawLine(x,y-10,x+10,y,c);lcd.drawRect(x-8,y,16,10,c);lcd.drawRect(x-2,y+3,4,7,c);break;
+ case 1: // water
+  lcd.drawLine(x,y-11,x-8,y+2,c);lcd.drawLine(x,y-11,x+8,y+2,c);lcd.drawLine(x-8,y+2,x-6,y+8,c);lcd.drawLine(x+8,y+2,x+6,y+8,c);lcd.drawLine(x-6,y+8,x,y+11,c);lcd.drawLine(x+6,y+8,x,y+11,c);break;
+ case 2: // power
+  lcd.drawLine(x+1,y-12,x-8,y+2,c);lcd.drawLine(x-8,y+2,x,y+2,c);lcd.drawLine(x,y+2,x-2,y+12,c);lcd.drawLine(x-2,y+12,x+9,y-3,c);lcd.drawLine(x+9,y-3,x+2,y-3,c);lcd.drawLine(x+2,y-3,x+1,y-12,c);break;
+ case 3: // events
+  lcd.drawCircle(x,y+1,8,c);lcd.fillRect(x-9,y+1,18,8,c);lcd.drawFastHLine(x-10,y+9,20,c);lcd.fillCircle(x,y+12,2,c);lcd.fillCircle(x,y-10,2,c);break;
+ case 4: // system
+  lcd.drawCircle(x,y,8,c);lcd.drawCircle(x,y,4,c);
+  lcd.drawFastHLine(x-12,y,4,c);lcd.drawFastHLine(x+8,y,4,c);lcd.drawFastVLine(x,y-12,4,c);lcd.drawFastVLine(x,y+8,4,c);
+  for(int a:{-1,1})for(int b:{-1,1})lcd.drawLine(x+a*6,y+b*6,x+a*9,y+b*9,c);break;
+ case 5: { // brightness icons
+  if(solid)lcd.fillCircle(x,y,6,c);else lcd.drawCircle(x,y,6,c);
+  const int dx[]={0,6,9,6,0,-6,-9,-6},dy[]={-9,-6,0,6,9,6,0,-6};
+  for(int i=0;i<8;i++)lcd.drawLine(x+dx[i],y+dy[i],x+dx[i]*13/9,y+dy[i]*13/9,c);
+  break;
+ }
+ case 6: // language
+  lcd.drawCircle(x,y,11,c);lcd.drawFastHLine(x-10,y,21,c);lcd.drawFastVLine(x,y-11,23,c);
+  lcd.drawLine(x-6,y-8,x-4,y+8,c);lcd.drawLine(x+6,y-8,x+4,y+8,c);break;
+ case 7: // download
+  lcd.drawFastVLine(x,y-10,15,c);lcd.drawLine(x-6,y-1,x,y+5,c);lcd.drawLine(x,y+5,x+6,y-1,c);
+  lcd.drawFastHLine(x-9,y+11,19,c);lcd.drawFastVLine(x-9,y+6,6,c);lcd.drawFastVLine(x+9,y+6,6,c);break;
+ }
+}
+void uptimeText(char* b,size_t n,uint32_t t){
+ unsigned long d=t/86400,h=t/3600%24,m=t/60%60;
+ if(d)snprintf(b,n,"%lud %02luh",d,h);else snprintf(b,n,"%luh %02lum",(unsigned long)(t/3600),m);
+}
+const Sample* systemSample(int d,uint32_t now){return d<4?select(lan.feed[d],cloud[d],now):nullptr;}
+bool systemOnline(int d,uint32_t now){return d==4?displayOK&&online():deviceLink(d,now)==Link::FRESH;}
+void systemValue(int d,int f,uint32_t now,char* out,size_t n){
+ auto a=systemSample(d,now);
+ if(f==0){const char* state=d==4?(!displayOK?"FAULT":online()?"OK":"OFFLINE"):!a?"OFFLINE":d==0?(a->fault==1?"FAULT":a->fault==0?"OK":"UNKNOWN"):stateName(a->state);snprintf(out,n,"%s",state);}
+ else if(f==1){if(d==4)snprintf(out,n,"%s (%u)",VERSION,BUILD);else if(a)snprintf(out,n,"%s (%lu)",a->version,(unsigned long)a->build);else snprintf(out,n,"—");}
+ else if(f==2){if(d==4){if(online())snprintf(out,n,"%s",WiFi.localIP().toString().c_str());else snprintf(out,n,"—");}
+  else if(lan.configured(d))snprintf(out,n,"%s",lan.peerAddress(d).toString().c_str());else snprintf(out,n,"—");}
+ else {if(d==4)uptimeText(out,n,millis()/1000);else if(a)uptimeText(out,n,a->uptime+uint32_t(now-a->received)/1000);else snprintf(out,n,"—");}
+}
+const char* systemLabel(int f){switch(f){case 0:return tr("Status","Estado");case 1:return tr("Version/build","Versión/build");case 2:return tr("IP address","Dirección IP");default:return tr("Uptime","Tiempo activo");}}
+void systemField(int d,int f,int x,int y,int lw,int vw,uint32_t now){
+ char value[56];systemValue(d,f,now,value,sizeof value);
+ lineValue(x,y,lw,systemLabel(f),MUTED,0,PANEL);
+ lineValue(x+lw+3,y,vw,value,f==0?(systemOnline(d,now)?GOOD:WARN):INK,0,PANEL);
+}
+void systemCard(int d,int x,int y,uint32_t now){
+ bool fresh=systemOnline(d,now);uint16_t color=fresh?GOOD:d==4||deviceLink(d,now)==Link::OFFLINE?BAD:WARN;
+ lcd.fillCircle(x+79,y+10,4,color);
+ textAt(x+8,y+2,d==4?"HMI1":names[d],INK,1,67,SYS_LIGHT);
+ textAt(x+90,y+2,fresh?tr("Online","En línea"):tr("Offline","Sin conexión"),color,0,95,SYS_LIGHT);
+ textAt(x+205,y+1,">",SYS_BLUE,1,13,SYS_LIGHT,true);
+ for(int f=0;f<4;f++)systemField(d,f,x+9,y+18+16*f,88,116,now);
+}
+void systemExtra(int d,uint32_t now){
+ char b[150],v1[24],v2[24];auto a=systemSample(d,now);
+ if(d==4){snprintf(b,sizeof b,"Wi-Fi: %s   MQTT: %s   RSSI: %ld dBm",online()?"ON":"OFF",!mqttEnabled.load()?"OFF":mqttOnline.load()?"ON":"—",online()?(long)WiFi.RSSI():0L);
+  lineValue(22,209,435,b,INK,0,PANEL);snprintf(b,sizeof b,"OTA: %s   Candidate: %lu",otaState(),(unsigned long)otaPoll.candidateBuild());lineValue(22,230,435,b,MUTED,0,PANEL);}
+ else if(d==0){snprintf(b,sizeof b,"Scheduling: %s",scheduleName(a));lineValue(22,209,435,b,INK,0,PANEL);
+  snprintf(b,sizeof b,"Reset: %s   Source: %s",a?(a->armed?"ARMED":"DISARMED"):"—",source(0,now));lineValue(22,230,435,b,MUTED,0,PANEL);}
+ else {fmtMetric(v1,sizeof v1,a?a->reservoirMl:INT32_MIN,1000,"L");fmtMetric(v2,sizeof v2,a?a->waterMl:INT32_MIN,1000,"L");
+  snprintf(b,sizeof b,"Reservoir: %s    Water today: %s",v1,v2);lineValue(22,209,435,b,INK,0,PANEL);
+  fmtMetric(v1,sizeof v1,a?a->outletTemp10:INT32_MIN,10,"°C");fmtMetric(v2,sizeof v2,a?a->comp10:INT32_MIN,10,"°C");
+  snprintf(b,sizeof b,"Exhaust: %s    Compressor: %s",v1,v2);lineValue(22,230,435,b,MUTED,0,PANEL);}
+}
+
 void base(uint32_t now){
  for(auto& c:drawCache)c.valid=false;lcd.fillScreen(BG);
- lcd.fillRoundRect(10,8,34,34,7,DEEP);textAt(10,8,"S",LIGHT_INK,4,34,DEEP,true);
- textAt(52,7,"SUELO RESILIENTE",MUTED,1,270,BG);textAt(52,20,"Living Lab",INK,2,270,BG);
- lcd.drawFastHLine(10,47,460,STROKE);
+ if(page==SYSTEM||systemDevicePage(page)){iconAt(4,30,24,SYS_BLUE);textAt(54,10,tr("System","Sistema"),INK,2,220,BG);}
+ else{lcd.fillRoundRect(10,8,34,34,7,DEEP);textAt(10,8,"S",LIGHT_INK,4,34,DEEP,true);
+ textAt(52,7,"SUELO RESILIENTE",MUTED,1,270,BG);textAt(52,20,"Living Lab",INK,2,270,BG);}
+ lcd.drawFastHLine(10,47,460,page==SYSTEM||systemDevicePage(page)?SYS_BLUE:STROKE);
  lcd.fillRoundRect(10,259,460,41,8,NAV);lcd.drawRoundRect(10,259,460,41,8,STROKE);
- for(int i=0;i<5;i++){int x=13+i*92;bool active=i==navPage(page);uint16_t bg=active?PANEL:NAV;if(active){lcd.fillRoundRect(x,262,86,35,6,PANEL);lcd.drawRoundRect(x,262,86,35,6,STROKE);}textAt(x+3,272,pageName(i),GOOD,1,80,bg,true);}
+ for(int i=0;i<5;i++){int x=13+i*92;bool active=i==navPage(page);if(active){lcd.fillRoundRect(x,262,86,35,6,SYS_LIGHT);lcd.drawRoundRect(x,262,86,35,6,SYS_BLUE);}iconAt(i,x+43,279,active?SYS_BLUE:INK);}
  
  if(page==HOME){int ds[]={1,2,3,0};for(int i=0;i<4;i++){int d=ds[i],x=i%2?244:10,y=i/2?153:52;uint16_t bg=cardBg(d,now);card(x,y,226,96,bg);textAt(x+11,y+4,names[d],onCard(bg),2,180,bg);textAt(x+197,y+6,">",mutedCard(bg),1,17,bg,true);}}
  else if(page==WATER){for(int i=0;i<3;i++){int y=52+i*66;card(10,y,460,63);textAt(20,y+3,i?names[i]:tr("COMBINED","TOTAL"),INK,1,140,PANEL);}}
@@ -127,15 +199,26 @@ void base(uint32_t now){
  else if(page==POWER){titleAt(tr("Power · PMON","Energía · PMON"));for(int i=0;i<3;i++)card(10+i*156,100,148,73);}
  else if(page==EVENTS){titleAt(tr("Recent events","Eventos recientes"));card(10,79,460,172);}
  else if(page==SUP_DETAIL){titleAt("SUP1");card(10,77,460,47);for(int i=0;i<9;i++)card(10+(i%3)*156,128+(i/3)*34,148,33);}
- else if(page==SYSTEM){titleAt(tr("System & settings","Sistema y ajustes"));card(10,78,460,101);for(int i=0;i<3;i++){int x=18+i*110;lcd.fillRoundRect(x,180,100,33,6,NAV);lcd.drawRoundRect(x,180,100,33,6,STROKE);textAt(x+3,189,i==0?tr("Bright −","Brillo −"):i==1?tr("Bright +","Brillo +"):ui.spanish?"English":"Español",GOOD,1,94,NAV,true);}lcd.fillRoundRect(18,216,444,37,7,DEEP);textAt(24,223,tr("Firmware update","Actualizar firmware"),LIGHT_INK,1,432,DEEP,true);}
+ else if(page==SYSTEM){
+  for(int i=0;i<4;i++){int x=i%2?244:10,y=i/2?136:50;card(x,y,226,82);lcd.fillRect(x+1,y+1,224,17,SYS_LIGHT);}
+  const int bx[4]={18,130,242,354};for(int i=0;i<4;i++){lcd.fillRoundRect(bx[i],221,106,34,7,i==3?SYS_BLUE:NAV);lcd.drawRoundRect(bx[i],221,106,34,7,STROKE);}
+  iconAt(5,bx[0]+53,238,INK,true);iconAt(5,bx[1]+53,238,INK,false);
+  iconAt(6,bx[2]+19,238,INK);textAt(bx[2]+35,230,"ESP/ENG",INK,1,68,NAV,true);
+  iconAt(7,bx[3]+18,238,PANEL);textAt(bx[3]+34,230,"FW Update",PANEL,1,69,SYS_BLUE,true);
+ }else if(systemDevicePage(page)){
+  int d=systemDevice(page);textAt(15,55,d==4?"HMI1":names[d],INK,2,320,BG);
+  lcd.fillRoundRect(370,53,98,37,7,NAV);textAt(380,63,tr("Back","Volver"),GOOD,1,78,NAV,true);
+  card(10,95,460,97);card(10,198,460,55);
+ }
  else if(page==OTA_MENU){textAt(12,53,tr("Firmware update","Actualizar firmware"),INK,2,342,BG);lcd.fillRoundRect(370,53,98,39,7,NAV);textAt(375,65,tr("Back","Volver"),GOOD,1,88,NAV,true);card(10,97,460,55);lcd.fillRoundRect(18,159,444,43,8,NAV);textAt(24,170,tr("Check updates","Buscar actualización"),GOOD,2,432,NAV,true);lcd.fillRoundRect(18,209,444,43,8,DEEP);textAt(24,220,tr("Install update","Instalar actualización"),LIGHT_INK,2,432,DEEP,true);}
 }
+void systemClock(){char b[32];time_t w=time(nullptr);struct tm tm{};if(clockOK()&&localtime_r(&w,&tm))strftime(b,sizeof b,"%m-%d %H:%M",&tm);else snprintf(b,sizeof b,"Time not synced");lineValue(306,17,164,b,INK,0,BG);}
 void headerSignal(){static int last=-1;static bool lastOnline=false;bool connected=online();unsigned n=bars(connected,connected?WiFi.RSSI():-127);if(last==int(n)&&lastOnline==connected&&!dirty)return;last=n;lastOnline=connected;
  lcd.fillRect(330,7,140,36,BG);uint16_t bg=connected?GREEN_BG:RED_BG;uint16_t fg=connected?GOOD:BAD;lcd.fillRoundRect(330,13,140,26,7,bg);
  for(unsigned i=0;i<4;i++){int h=5+4*i;lcd.fillRoundRect(338+i*5,32-h,4,h,1,i<n?fg:STROKE);}if(!connected)lcd.drawLine(337,15,358,34,BAD);
  textAt(363,18,connected?tr("LAN connected","Red conectada"):tr("LAN offline","Sin conexión"),fg,1,102,bg,true);
 }
-void render(){if(!displayOK||asleep)return;uint32_t now=millis();if(!dirty&&now-lastDraw<1000)return;lastDraw=now;lcd.startWrite();bool redraw=dirty;if(redraw)base(now);headerSignal();dirty=false;char b[80];
+void render(){if(!displayOK||asleep)return;uint32_t now=millis();if(!dirty&&now-lastDraw<1000)return;lastDraw=now;lcd.startWrite();bool redraw=dirty;if(redraw)base(now);if(page==SYSTEM||systemDevicePage(page))systemClock();else headerSignal();dirty=false;char b[80];
  if(page==HOME){int ds[]={1,2,3,0};for(int i=0;i<4;i++){int d=ds[i],x=i%2?244:10,y=i/2?153:52;auto s=select(lan.feed[d],cloud[d],now);uint16_t bg=cardBg(d,now);linkLine(d,x+11,y+27,204,now,bg);
   if(d==0){snprintf(b,sizeof b,"%s",s&&s->fault?"FAULT":scheduleName(s));}else fmtMetric(b,sizeof b,s?(d==3?s->soc10:s->waterMl):INT32_MIN,d==3?10:1000,d==3?"%":"L");lineValue(x+11,y+44,d==0?204:101,b,onCard(bg),d==0?1:3,bg);
   // Status badge is separate from link; no green UNKNOWN.
@@ -147,11 +230,12 @@ void render(){if(!displayOK||asleep)return;uint32_t now=millis();if(!dirty&&now-
  else if(page==POWER){auto s=select(lan.feed[3],cloud[3],now);linkLine(3,12,77,230,now,BG);equipmentLine(247,77,222,s,BG);detailMetric(17,110,134,tr("Battery charge","Carga de batería"),s?s->soc10:INT32_MIN,10,"%");detailMetric(173,110,134,tr("Solar","Solar"),s?s->solarW:INT32_MIN,1,"W");detailMetric(329,110,134,tr("System load","Consumo"),s?s->loadW:INT32_MIN,1,"W");lineValue(12,191,456,tr("Energy totals require PMON telemetry","Totales requieren datos PMON"),MUTED,0,BG);}
  else if(page==SUP_DETAIL){Sample missing{};auto s=select(lan.feed[0],cloud[0],now);linkLine(0,103,57,215,now,BG);equipmentLine(326,57,144,s,BG);lineValue(20,81,440,scheduleName(s),INK,2,PANEL);if(!s)s=&missing;char x[20],z[20];fmtMetric(x,sizeof x,s->desiredAwgs,1,"");fmtMetric(z,sizeof z,s->runningAwgs,1,"");snprintf(b,sizeof b,"Requested: %s Running: %s",x,z);lineValue(20,105,440,b,MUTED,0,PANEL);const char* labels[]={"Plenum air","Plenum RH","Dew point","Earth inlet","Earth 60 ft","Earth 120 ft","Fan duty","Pressure"};int32_t v[]={s->temp10,s->rh10,dp10(s->temp10,s->rh10),s->earthIn10,s->earth60_10,s->earth120_10,s->fanDuty,s->pressurePa};const char* units[]={"°C","%","°C","°C","°C","°C","%","Pa"};for(int i=0;i<8;i++)compactMetric(16+(i%3)*156,130+(i/3)*34,136,labels[i],v[i],i<6?10:1,units[i]);lineValue(328,198,136,"Reset control",MUTED,0,PANEL);lineValue(328,211,136,s->armed<0?"—":s->armed?"Enabled":"Disabled",INK,1,PANEL);snprintf(b,sizeof b,"Remote: %s Watchdog: %s",s->remote<0?"—":s->remote?"ON":"OFF",s->watchdog<0?"—":s->watchdog?"ON":"OFF");lineValue(12,237,456,b,MUTED,0,BG);}
  else if(page==EVENTS){for(unsigned i=0;i<8;i++){if(i<histCount){auto& e=history[(histNext+7-i)%8];char stamp[32];struct tm tm{};if(e.wallTime&&localtime_r(&e.wallTime,&tm))strftime(stamp,sizeof stamp,"%m-%d %H:%M:%S",&tm);else snprintf(stamp,sizeof stamp,"+%lus",(unsigned long)(e.at/1000));snprintf(b,sizeof b,"%s %.48s",stamp,e.text);}else snprintf(b,sizeof b,"—");lineValue(20,82+i*20,440,b,i<histCount?INK:MUTED,0);}}
- else if(page==SYSTEM){if(online())snprintf(b,sizeof b,"IP %s  ·  RSSI %ld dBm",WiFi.localIP().toString().c_str(),(long)WiFi.RSSI());else snprintf(b,sizeof b,"IP —  ·  RSSI —");lineValue(20,80,440,b,INK,0);snprintf(b,sizeof b,"HMI1 %s / %u",VERSION,BUILD);lineValue(20,98,440,b,INK,0);snprintf(b,sizeof b,"OTA %s · auto %s · MQTT %s",otaState(),otaAuto?"ON":"OFF",!mqttEnabled.load()?"OFF":mqttOnline.load()?"ON":"—");lineValue(20,116,440,b,INK,0);for(int d=0;d<4;d++){auto s=select(lan.feed[d],cloud[d],now);snprintf(b,sizeof b,"%s %s / %lu",names[d],s?s->version:"—",(unsigned long)(s?s->build:0));lineValue(20+(d%2)*225,135+(d/2)*19,216,b,MUTED,0);}}
+ else if(page==SYSTEM){const int devices[4]={1,2,0,4};for(int i=0;i<4;i++)systemCard(devices[i],i%2?244:10,i/2?136:50,now);}
+ else if(systemDevicePage(page)){int d=systemDevice(page);for(int f=0;f<4;f++)systemField(d,f,22,104+21*f,146,260,now);systemExtra(d,now);}
  else if(page==OTA_MENU){snprintf(b,sizeof b,"%s %s / %u    OTA %s",tr("Installed","Instalado"),VERSION,BUILD,otaState());lineValue(20,100,440,b,INK,0,PANEL);snprintf(b,sizeof b,"%s %lu   HTTP %d",tr("Candidate build","Versión disponible"),(unsigned long)otaPoll.candidateBuild(),otaPoll.lastHttp());lineValue(20,117,440,b,MUTED,0,PANEL);snprintf(b,sizeof b,"%s: %.56s",tr("Last event","Último evento"),lastOtaEvent);lineValue(20,134,440,b,MUTED,0,PANEL);}
  char stamp[40];time_t wall=time(nullptr);struct tm tm{};if(clockOK()&&localtime_r(&wall,&tm))strftime(stamp,sizeof stamp,"%Y-%m-%d %H:%M",&tm);else snprintf(stamp,sizeof stamp,"Time not synced");lineValue(305,302,164,stamp,MUTED,0,BG);lcd.endWrite();}
 void requestUpdate();
-void touchService(){if(!displayOK||!calibrated)return;int32_t x=0,y=0;bool down=lcd.getTouch(&x,&y);if(down){lastTouch=millis();if(!pressed){pressed=true;if(asleep){asleep=false;brightness();dirty=true;return;}int next=touchPage(page,x,y);if(next!=page){page=next;dirty=true;}else if(page==SYSTEM&&y>=180&&y<213){if(x>=18&&x<118)ui.brightness=ui.brightness>20?ui.brightness-10:10;else if(x>=128&&x<228)ui.brightness=ui.brightness<90?ui.brightness+10:100;else if(x>=238&&x<338)ui.spanish=!ui.spanish;else return;brightness();if(!saveUi())say("UI save failed");dirty=true;}else if(page==OTA_MENU&&x>=18&&x<462&&y>=159&&y<202){if(!installing&&!preparing&&!bootPending&&!requested)event(otaPoll.check()?"OTA_CHECK_REQUESTED":"OTA_CHECK_REJECT");dirty=true;}else if(page==OTA_MENU&&x>=18&&x<462&&y>=209&&y<252){requestUpdate();dirty=true;}}}else pressed=false;if(!asleep&&ui.sleep&&millis()-lastTouch>=uint32_t(ui.sleep)*1000){asleep=true;brightness();}}
+void touchService(){if(!displayOK||!calibrated)return;int32_t x=0,y=0;bool down=lcd.getTouch(&x,&y);if(down){lastTouch=millis();if(!pressed){pressed=true;if(asleep){asleep=false;brightness();dirty=true;return;}int next=touchPage(page,x,y);if(next!=page){page=next;dirty=true;}else if(page==SYSTEM&&y>=221&&y<255){if(x>=18&&x<124)ui.brightness=ui.brightness>20?ui.brightness-10:10;else if(x>=130&&x<236)ui.brightness=ui.brightness<90?ui.brightness+10:100;else if(x>=242&&x<348)ui.spanish=!ui.spanish;else return;brightness();if(!saveUi())say("UI save failed");dirty=true;}else if(page==OTA_MENU&&x>=18&&x<462&&y>=159&&y<202){if(!installing&&!preparing&&!bootPending&&!requested)event(otaPoll.check()?"OTA_CHECK_REQUESTED":"OTA_CHECK_REJECT");dirty=true;}else if(page==OTA_MENU&&x>=18&&x<462&&y>=209&&y<252){requestUpdate();dirty=true;}}}else pressed=false;if(!asleep&&ui.sleep&&millis()-lastTouch>=uint32_t(ui.sleep)*1000){asleep=true;brightness();}}
 void failOta(const char* why){installer.permit(false);installing=false;requested=false;preparing=false;latched=true;pauseMqtt=false;otaPoll.enable(previousPolling);event(why);}
 void requestUpdate(){if(!otaReady||!otaStorage||latched||installing||bootPending||requested||preparing||configDirty||!online()||!clockOK()){event("OTA_REJECT interlock");return;}checkBefore=otaPoll.completedChecks();requestAt=millis();requested=otaPoll.check();if(requested)event("OTA_UPDATE_REQUESTED");else event("OTA_CHECK_REJECT");}
 void serviceOta(){if(bootPending){if(!displayOK||lcd.width()!=480||lcd.height()!=320||!lastDraw||!otaReady||!otaStorage)return;if(millis()-bootAt<30000)return;auto r=esp_ota_get_running_partition();esp_ota_img_states_t state;if(r&&esp_ota_get_state_partition(r,&state)==ESP_OK&&state==ESP_OTA_IMG_PENDING_VERIFY&&esp_ota_mark_app_valid_cancel_rollback()!=ESP_OK){bootPending=false;failOta("OTA_BOOT_CONFIRM_FAILED");return;}if(!journal(0)){bootPending=false;failOta("OTA_JOURNAL_FAILED");return;}bootPending=false;event("OTA_BOOT_PASS; local display startup passed");return;}
