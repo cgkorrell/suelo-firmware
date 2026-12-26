@@ -1,6 +1,7 @@
 #include "../../apps/HMI1/HmiTelemetry.h"
 #include "../../apps/HMI1/HmiUi.h"
 #include "../../apps/HMI1/HmiStyle.h"
+#include "../../apps/HMI1/HmiIcons.h"
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -40,6 +41,9 @@ int main(){Sample a,b;std::string sup="device=SUP1 version=0.5.0 build=50001 arm
  assert(touchPage(OTA_MENU,425,272)==SYSTEM&&navPage(OTA_MENU)==SYSTEM);
  for(int i=0;i<5;i++)assert(touchPage(AWG2_DETAIL,10+92*i,260)==i);
  assert(touchPage(AWG2_DETAIL,469,299)==SYSTEM&&touchPage(AWG2_DETAIL,470,299)==AWG2_DETAIL&&touchPage(AWG2_DETAIL,10,300)==AWG2_DETAIL);
+ assert(icons::SIZE==28&&icons::COUNT==9);
+ for(int i=0;i<icons::COUNT;i++){unsigned n=0;for(int y=0;y<icons::SIZE;y++)for(int x=0;x<icons::SIZE;x++)n+=icons::coverage(i,x,y);assert(n>100);}
+ assert(icons::coverage(-1,0,0)==0&&icons::coverage(9,0,0)==0);
  assert(style::bars(false,-20)==0&&style::bars(true,-50)==4&&style::bars(true,-51)==3&&style::bars(true,-65)==3&&style::bars(true,-66)==2&&style::bars(true,-75)==2&&style::bars(true,-76)==1);
  assert(style::blend(0xffff,0,0)==0&&style::blend(0xffff,0,4)==0xffff&&style::blend(0xffff,0,2)!=0&&style::blend(0xffff,0,2)!=0xffff);
  const char* u="Español °C —";assert(style::next(u)=='E');while(*u&&*u!=' ')style::next(u);assert(style::next(u)==' '&&style::next(u)==0xb0&&style::next(u)=='C'&&style::next(u)==' '&&style::next(u)==0x2014&&!*u);

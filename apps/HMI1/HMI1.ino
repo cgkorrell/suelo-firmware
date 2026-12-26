@@ -19,6 +19,7 @@
 #include "HmiLocal.h"
 #include "HmiUi.h"
 #include "HmiPaint.h"
+#include "HmiIcons.h"
 #include "broker_ca.h"
 using namespace hmi;
 Display lcd; Local lan; Feed cloud[DEVICES]; suelo::ConnectivityService net; suelo::OtaPollService otaPoll; suelo::OtaInstaller installer;
@@ -114,35 +115,10 @@ void compactMetric(int x,int y,int w,const char* label,int32_t v,int div,const c
 void waterRow(int y,const Sample& a){char b[100],x[24],z[24],w[24];fmtMetric(x,sizeof x,a.reservoirMl,1000,"L");fmtMetric(z,sizeof z,a.waterMl,1000,"L");fmtMetric(w,sizeof w,a.water24hMl,1000,"L");snprintf(b,sizeof b,"Res: %s  Today: %s  24h: %s",x,z,w);lineValue(20,y+21,440,b,INK,1,PANEL);int32_t rates[]={a.rate5m,a.rate1h,a.rate24h};char* out[]={x,z,w};for(int i=0;i<3;i++){if(rates[i]==INT32_MIN)snprintf(out[i],24,"—");else snprintf(out[i],24,"%.2f",rates[i]/1000.0);}snprintf(b,sizeof b,"5m/1h/24h: %s / %s / %s L/h",x,z,w);lineValue(20,y+42,440,b,INK,1,PANEL);}
 void titleAt(const char* s){textAt(12,50,s,INK,2,456,BG);}
 
-// Icons drawn directly with LovyanGFX primitives, no new image/font assets.
-constexpr uint16_t SYS_BLUE=style::rgb(28,106,206),SYS_LIGHT=style::rgb(227,239,250);
-void iconAt(int icon,int x,int y,uint16_t c,bool solid=false){
- switch(icon){
- case 0: // home
-  lcd.drawLine(x-10,y,x,y-10,c);lcd.drawLine(x,y-10,x+10,y,c);lcd.drawRect(x-8,y,16,10,c);lcd.drawRect(x-2,y+3,4,7,c);break;
- case 1: // water
-  lcd.drawLine(x,y-11,x-8,y+2,c);lcd.drawLine(x,y-11,x+8,y+2,c);lcd.drawLine(x-8,y+2,x-6,y+8,c);lcd.drawLine(x+8,y+2,x+6,y+8,c);lcd.drawLine(x-6,y+8,x,y+11,c);lcd.drawLine(x+6,y+8,x,y+11,c);break;
- case 2: // power
-  lcd.drawLine(x+1,y-12,x-8,y+2,c);lcd.drawLine(x-8,y+2,x,y+2,c);lcd.drawLine(x,y+2,x-2,y+12,c);lcd.drawLine(x-2,y+12,x+9,y-3,c);lcd.drawLine(x+9,y-3,x+2,y-3,c);lcd.drawLine(x+2,y-3,x+1,y-12,c);break;
- case 3: // events
-  lcd.drawCircle(x,y+1,8,c);lcd.fillRect(x-9,y+1,18,8,c);lcd.drawFastHLine(x-10,y+9,20,c);lcd.fillCircle(x,y+12,2,c);lcd.fillCircle(x,y-10,2,c);break;
- case 4: // system
-  lcd.drawCircle(x,y,8,c);lcd.drawCircle(x,y,4,c);
-  lcd.drawFastHLine(x-12,y,4,c);lcd.drawFastHLine(x+8,y,4,c);lcd.drawFastVLine(x,y-12,4,c);lcd.drawFastVLine(x,y+8,4,c);
-  for(int a:{-1,1})for(int b:{-1,1})lcd.drawLine(x+a*6,y+b*6,x+a*9,y+b*9,c);break;
- case 5: { // brightness icons
-  if(solid)lcd.fillCircle(x,y,6,c);else lcd.drawCircle(x,y,6,c);
-  const int dx[]={0,6,9,6,0,-6,-9,-6},dy[]={-9,-6,0,6,9,6,0,-6};
-  for(int i=0;i<8;i++)lcd.drawLine(x+dx[i],y+dy[i],x+dx[i]*13/9,y+dy[i]*13/9,c);
-  break;
- }
- case 6: // language
-  lcd.drawCircle(x,y,11,c);lcd.drawFastHLine(x-10,y,21,c);lcd.drawFastVLine(x,y-11,23,c);
-  lcd.drawLine(x-6,y-8,x-4,y+8,c);lcd.drawLine(x+6,y-8,x+4,y+8,c);break;
- case 7: // download
-  lcd.drawFastVLine(x,y-10,15,c);lcd.drawLine(x-6,y-1,x,y+5,c);lcd.drawLine(x,y+5,x+6,y-1,c);
-  lcd.drawFastHLine(x-9,y+11,19,c);lcd.drawFastVLine(x-9,y+6,6,c);lcd.drawFastVLine(x+9,y+6,6,c);break;
- }
+// Antialiased monochrome icons follow the established HMI1 palette.
+void iconAt(int icon,int x,int y,uint16_t fg,bool solid=false,uint16_t bg=BG){
+ int glyph=icon<5?icon:icon==5?(solid?5:6):icon+1;
+ icons::draw(lcd,glyph,x,y,fg,bg);
 }
 void uptimeText(char* b,size_t n,uint32_t t){
  unsigned long d=t/86400,h=t/3600%24,m=t/60%60;
@@ -172,9 +148,9 @@ void systemField(int d,int f,int x,int y,int lw,int vw,uint32_t now){
 void systemCard(int d,int x,int y,uint32_t now){
  bool fresh=systemOnline(d,now);uint16_t color=fresh?GOOD:d==4||deviceLink(d,now)==Link::OFFLINE?BAD:WARN;
  lcd.fillCircle(x+79,y+10,4,color);
- textAt(x+8,y+2,d==4?"HMI1":names[d],INK,1,67,SYS_LIGHT);
- textAt(x+90,y+2,fresh?tr("Online","En línea"):tr("Offline","Sin conexión"),color,0,95,SYS_LIGHT);
- textAt(x+205,y+1,">",SYS_BLUE,1,13,SYS_LIGHT,true);
+ textAt(x+8,y+2,d==4?"HMI1":names[d],INK,1,67,NAV);
+ textAt(x+90,y+2,fresh?tr("Online","En línea"):tr("Offline","Sin conexión"),color,0,95,NAV);
+ textAt(x+205,y+1,">",GOOD,1,13,NAV,true);
  for(int f=0;f<4;f++)systemField(d,f,x+9,y+18+16*f,88,116,now);
 }
 void systemExtra(int d,uint32_t now){
@@ -191,12 +167,12 @@ void systemExtra(int d,uint32_t now){
 
 void base(uint32_t now){
  for(auto& c:drawCache)c.valid=false;lcd.fillScreen(BG);
- if(page==SYSTEM||systemDevicePage(page)){iconAt(4,30,24,SYS_BLUE);textAt(54,10,tr("System","Sistema"),INK,2,220,BG);}
+ if(page==SYSTEM||systemDevicePage(page)){iconAt(4,30,24,GOOD);textAt(54,10,tr("System","Sistema"),INK,2,220,BG);}
  else{lcd.fillRoundRect(10,8,34,34,7,DEEP);textAt(10,8,"S",LIGHT_INK,4,34,DEEP,true);
  textAt(52,7,"SUELO RESILIENTE",MUTED,1,270,BG);textAt(52,20,"Living Lab",INK,2,270,BG);}
- lcd.drawFastHLine(10,47,460,page==SYSTEM||systemDevicePage(page)?SYS_BLUE:STROKE);
+ lcd.drawFastHLine(10,47,460,STROKE);
  lcd.fillRoundRect(10,259,460,41,8,NAV);lcd.drawRoundRect(10,259,460,41,8,STROKE);
- for(int i=0;i<5;i++){int x=13+i*92;bool active=i==navPage(page);if(active){lcd.fillRoundRect(x,262,86,35,6,SYS_LIGHT);lcd.drawRoundRect(x,262,86,35,6,SYS_BLUE);}iconAt(i,x+43,279,active?SYS_BLUE:INK);}
+ for(int i=0;i<5;i++){int x=13+i*92;bool active=i==navPage(page);if(active){lcd.fillRoundRect(x,262,86,35,6,PANEL);lcd.drawRoundRect(x,262,86,35,6,STROKE);}iconAt(i,x+43,279,active?GOOD:INK,false,active?PANEL:NAV);}
  
  if(page==HOME){int ds[]={1,2,3,0};for(int i=0;i<4;i++){int d=ds[i],x=i%2?244:10,y=i/2?153:52;uint16_t bg=cardBg(d,now);card(x,y,226,96,bg);textAt(x+11,y+4,names[d],onCard(bg),2,180,bg);textAt(x+197,y+6,">",mutedCard(bg),1,17,bg,true);}}
  else if(page==WATER){for(int i=0;i<3;i++){int y=52+i*66;card(10,y,460,63);textAt(20,y+3,i?names[i]:tr("COMBINED","TOTAL"),INK,1,140,PANEL);}}
@@ -205,11 +181,11 @@ void base(uint32_t now){
  else if(page==EVENTS){titleAt(tr("Recent events","Eventos recientes"));card(10,79,460,172);}
  else if(page==SUP_DETAIL){titleAt("SUP1");card(10,77,460,47);for(int i=0;i<9;i++)card(10+(i%3)*156,128+(i/3)*34,148,33);}
  else if(page==SYSTEM){
-  for(int i=0;i<4;i++){int x=i%2?244:10,y=i/2?136:50;card(x,y,226,82);lcd.fillRect(x+1,y+1,224,17,SYS_LIGHT);}
-  const int bx[4]={18,130,242,354};for(int i=0;i<4;i++){lcd.fillRoundRect(bx[i],221,106,34,7,i==3?SYS_BLUE:NAV);lcd.drawRoundRect(bx[i],221,106,34,7,STROKE);}
-  iconAt(5,bx[0]+53,238,INK,true);iconAt(5,bx[1]+53,238,INK,false);
-  iconAt(6,bx[2]+19,238,INK);textAt(bx[2]+35,230,"ESP/ENG",INK,1,68,NAV,true);
-  iconAt(7,bx[3]+18,238,PANEL);textAt(bx[3]+34,230,"FW Update",PANEL,1,69,SYS_BLUE,true);
+  for(int i=0;i<4;i++){int x=i%2?244:10,y=i/2?136:50;card(x,y,226,82);lcd.fillRect(x+1,y+1,224,17,NAV);}
+  const int bx[4]={18,130,242,354};for(int i=0;i<4;i++){lcd.fillRoundRect(bx[i],221,106,34,7,NAV);lcd.drawRoundRect(bx[i],221,106,34,7,STROKE);}
+  iconAt(5,bx[0]+53,238,INK,true,NAV);iconAt(5,bx[1]+53,238,INK,false,NAV);
+  iconAt(6,bx[2]+19,238,INK,false,NAV);textAt(bx[2]+35,230,"ESP/ENG",INK,1,68,NAV,true);
+  iconAt(7,bx[3]+18,238,INK,false,NAV);textAt(bx[3]+34,230,"FW Update",INK,1,69,NAV,true);
  }else if(systemDevicePage(page)){
   int d=systemDevice(page);textAt(15,55,d==4?"HMI1":names[d],INK,2,320,BG);
   lcd.fillRoundRect(370,53,98,37,7,NAV);textAt(380,63,tr("Back","Volver"),GOOD,1,78,NAV,true);
