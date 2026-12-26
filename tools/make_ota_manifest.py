@@ -1,10 +1,11 @@
 """Prepare a publishable app image and manifest from a successful CI build; never deploy."""
 from pathlib import Path
-import hashlib, shutil, sys
-from release_provenance import identity
+import hashlib, re, shutil, sys
 app=sys.argv[1]; folder=Path(sys.argv[2])
 if app not in ('AWG1','AWG2','SUP1','HMI1'): raise SystemExit('Unsupported OTA device')
-version,build=identity(app)  # AWG1 and AWG2 share one compiled image and version header.
+config=Path({'SUP1':'apps/SUP1/SupVersion.h','HMI1':'apps/HMI1/HmiVersion.h','AWG1':'apps/AWG1/AwgVersion.h','AWG2':'apps/AWG1/AwgVersion.h'}[app]).read_text()
+version=re.search(r'VERSION\[\]="([A-Za-z0-9._-]+)"',config).group(1)
+build=int(re.search(r'BUILD=(\d+)',config).group(1))
 for p in Path('.').rglob('PrivateConfig.h'):
     raise SystemExit(f'Refusing to prepare OTA bundle with private build config: {p}')
 src=folder/f'{app}.ino.bin'; data=src.read_bytes()
