@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 namespace suelo {
-// Called only by a background network task. No insecure fallback.
+// Called only by a background network task. Explicit roots authenticate OTA; null roots select experimental Sheets TLS without server authentication.
 class HttpsTransport {
 public:
   static bool begin();

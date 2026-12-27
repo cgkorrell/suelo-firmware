@@ -2,7 +2,7 @@
 
 This is the current **source behavior**, not yet deployed to the two ESP32s. Earlier notes below are historical and token-based instructions apply **only** to installed versions 0.8.7/0.8.8.
 
-Both AWGs use the identical compiled firmware and retain their own NVS device identity, Wi-Fi/MQTT credentials, HX calibration and accounting. The MQTT transport uses the existing TLS-authenticated EMQX connection; rotating command tokens and the separate MQTT command whitelist were removed. USB and MQTT send the same exact command lines to the same dispatcher, retaining the same local/native equipment protections.
+Both AWGs use the identical compiled firmware and retain their own NVS device identity, Wi-Fi/MQTT credentials, HX calibration and accounting. From AWG 0.8.15 / 81501, MQTT uses the existing EMQX TLS port 8883 with username/password but deliberately skips server certificate verification and does not wait for NTP; interception or server impersonation can expose credentials and commands. Historical TLS certificate instructions below apply to older builds; rotating command tokens and the separate MQTT command whitelist were removed. USB and MQTT send the same exact command lines to the same dispatcher, retaining the same local/native equipment protections.
 
 - Subscribe to `suelo/rancho/awg1/#` or `suelo/rancho/awg2/#`.
 - Publish a plain UTF-8 command (e.g. `stop`, `start`, `diag`, `ota check`, `ota update`, `water status`) to `suelo/rancho/awg2/cmd` (or awg1). QoS 1, **retain false**. No token.

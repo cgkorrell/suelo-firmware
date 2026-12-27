@@ -9,7 +9,6 @@
 #include <freertos/task.h>
 #include <freertos/queue.h>
 #include "AwgMqttPolicy.h"
-#include "AwgBrokerCA.h"
 #include "ConnectivityService.h"
 #include "HttpsTransport.h"
 
@@ -33,11 +32,11 @@ private:
   TaskHandle_t task=nullptr;
   std::atomic<bool> online{false},disabled{false},suspended{false};
   std::atomic<uint32_t> session{0},attempts{0},outputDropped{0};
-  enum Phase : uint8_t { PH_IDLE, PH_WAIT_SNAPSHOT, PH_WAIT_MAINTENANCE, PH_WAIT_WIFI, PH_WAIT_CLOCK, PH_WAIT_LEASE, PH_CONNECTING, PH_CONNECT_FAILED, PH_SUBSCRIBE_FAILED, PH_AVAIL_FAILED, PH_ONLINE, PH_LINK_LOST, PH_STATUS_FAILED, PH_DISABLED };
+  enum Phase : uint8_t { PH_IDLE, PH_WAIT_SNAPSHOT, PH_WAIT_MAINTENANCE, PH_WAIT_WIFI, PH_WAIT_LEASE, PH_CONNECTING, PH_CONNECT_FAILED, PH_SUBSCRIBE_FAILED, PH_AVAIL_FAILED, PH_ONLINE, PH_LINK_LOST, PH_STATUS_FAILED, PH_DISABLED };
   std::atomic<Phase> phase{PH_IDLE};
   std::atomic<int> lastMqttState{0},lastTlsError{0};
   static const char* phaseName(Phase p){
-    static const char* const names[]={"IDLE","WAIT_SNAPSHOT","WAIT_MAINTENANCE","WAIT_WIFI","WAIT_CLOCK","WAIT_LEASE","CONNECTING","CONNECT_FAILED","SUBSCRIBE_FAILED","AVAIL_FAILED","ONLINE","LINK_LOST","STATUS_FAILED","DISABLED"};
+    static const char* const names[]={"IDLE","WAIT_SNAPSHOT","WAIT_MAINTENANCE","WAIT_WIFI","WAIT_LEASE","CONNECTING","CONNECT_FAILED","SUBSCRIBE_FAILED","AVAIL_FAILED","ONLINE","LINK_LOST","STATUS_FAILED","DISABLED"};
     return unsigned(p)<=PH_DISABLED?names[p]:"UNKNOWN";
   }
   void connectionFailure(Phase p){
@@ -106,7 +105,7 @@ private:
     return mqtt.publish(statusTopic,out,true);
   }
   void run(){
-    tls.setCACert(AWG_BROKER_CA);tls.setHandshakeTimeout(8);
+    tls.setInsecure();tls.setHandshakeTimeout(8);
     mqtt.setServer(HOST,8883);mqtt.setKeepAlive(30);mqtt.setSocketTimeout(5);
     mqtt.setCallback([this](char* topic,uint8_t* bytes,unsigned n){onMessage(topic,bytes,n);});
     if(!mqtt.setBufferSize(1024)){disabled.store(true);Serial.println("AWG MQTT buffer unavailable; control unaffected");}
@@ -114,14 +113,13 @@ private:
       xQueuePeek(snapshots,&latest,0);
       uint32_t now=millis();
       bool pause=HttpsTransport::mqttPauseRequested();
-      bool allowed=!pause&&!disabled.load()&&!suspended.load()&&fresh(now)&&!latest.blocked&&net->connected()&&net->clockSynced();
+      bool allowed=!pause&&!disabled.load()&&!suspended.load()&&fresh(now)&&!latest.blocked&&net->connected();
       if(!allowed){
         if(disabled.load())phase.store(PH_DISABLED);
         else if(suspended.load()||latest.blocked)phase.store(PH_WAIT_MAINTENANCE);
         else if(pause)phase.store(PH_WAIT_LEASE);
         else if(!fresh(now))phase.store(PH_WAIT_SNAPSHOT);
-        else if(!net->connected())phase.store(PH_WAIT_WIFI);
-        else phase.store(PH_WAIT_CLOCK);
+        else phase.store(PH_WAIT_WIFI);
         if(online.load()||mqtt.connected()){lose(true);if(pause)tried=false;}
       }
       else if(!mqtt.connected()){
@@ -131,7 +129,7 @@ private:
           else{
             tried=true;lastTry=now;attempts.fetch_add(1);phase.store(PH_CONNECTING);
             // Same direct connection sequence as SUP1 and the standalone AWG2 probe.
-            tls.stop();tls.setCACert(AWG_BROKER_CA);tls.setHandshakeTimeout(8);
+            tls.stop();tls.setInsecure();tls.setHandshakeTimeout(8);
             bool ok=mqtt.connect(clientId,cfg.user,cfg.pass,availTopic,1,true,"offline",true);
             HttpsTransport::release();
             if(!ok){connectionFailure(PH_CONNECT_FAILED);lose(false);}

@@ -1,3 +1,6 @@
+## 0.10.10 — simplified experimental cloud connectivity
+- Google Sheets HTTPS and AWG MQTT TLS use `setInsecure()` intentionally; retain encryption, existing Sheets key and broker username/password, but no server certificate authentication. Remove temporary Sheets TLS probe and AWG-specific CA dependencies. MQTT no longer waits for NTP; telemetry time handling is unchanged. Keep shared TLS/SD memory coordination, authenticated GitHub OTA, native equipment control and journal ACK/replay unchanged. User accepts interception risk; source candidate, not bench or field qualified.
+
 ## 0.10.9 — temporary Google Sheets TLS diagnostics
 - On a Google Sheets POST certificate verification failure with `log debug` enabled, run one credential-free, certificate- and hostname-validated ESP-TLS probe per boot after releasing the original client. Report CA parsing, runtime clock/library versions, verification flags and peer details where available. Use the existing HTTPS worker and lease; retain the original upload result, trust anchors, journal acknowledgments and normal equipment control. Diagnostic candidate only; remove the probe once the cause is resolved.
 

@@ -4,7 +4,7 @@
 #include <string.h>
 namespace suelo { namespace awgmqtt {
 // MQTT accepts the same printable, newline-free command lines as USB serial.
-// MQTT transport authentication is provided by the existing broker/TLS connection.
+// MQTT broker login uses existing username/password; experimental AWG TLS does not authenticate the server.
 constexpr size_t COMMAND_CAPACITY=320;
 inline bool parse(const char* bytes,size_t n,char* out,size_t cap){
   if(!bytes||!out||!n||!cap||n>=cap||n>=COMMAND_CAPACITY)return false;
