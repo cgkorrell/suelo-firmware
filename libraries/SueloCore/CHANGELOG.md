@@ -1,3 +1,6 @@
+## 0.10.9 — temporary Google Sheets TLS diagnostics
+- On a Google Sheets POST certificate verification failure with `log debug` enabled, run one credential-free, certificate- and hostname-validated ESP-TLS probe per boot after releasing the original client. Report CA parsing, runtime clock/library versions, verification flags and peer details where available. Use the existing HTTPS worker and lease; retain the original upload result, trust anchors, journal acknowledgments and normal equipment control. Diagnostic candidate only; remove the probe once the cause is resolved.
+
 ## 0.10.8 — explicit production transition status
 - STARTING reports an accepted production request awaiting startup or native restart permission; STOPPING reports accepted inhibit, LOW post-run, and native standby. Reuse the authenticated heartbeat and HMI state field. HMI continues labeling active production RUNNING. No actuator, compressor-protection, or command wire changes.
 
