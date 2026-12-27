@@ -5,9 +5,9 @@
 #include <iostream>
 int main(){
  using namespace supota;
- SafetyInputs good{true,true,true,false,false,false,true,true,false,false,true};
+ SafetyInputs good{true,true,false,true,true,false,false,true};
  assert(safe(good));
- bool SafetyInputs::*fields[]={&SafetyInputs::hardwareOK,&SafetyInputs::storageOK,&SafetyInputs::otaStorageOK,&SafetyInputs::feedbackFault,&SafetyInputs::pulseActive,&SafetyInputs::inFlight,&SafetyInputs::contactsResting,&SafetyInputs::configClean,&SafetyInputs::maintenance,&SafetyInputs::rebootPending,&SafetyInputs::startupReady};
+ bool SafetyInputs::*fields[]={&SafetyInputs::hardwareOK,&SafetyInputs::otaStorageOK,&SafetyInputs::pulseActive,&SafetyInputs::contactsResting,&SafetyInputs::configClean,&SafetyInputs::maintenance,&SafetyInputs::rebootPending,&SafetyInputs::startupReady};
  for(auto f:fields){auto bad=good;bad.*f=!(bad.*f);assert(!safe(bad));}
  assert(!resetBlocked(false,false,false,true));
  assert(resetBlocked(true,false,false,true));assert(resetBlocked(false,true,false,true));assert(resetBlocked(false,false,true,true));assert(resetBlocked(false,false,false,false));

@@ -1,4 +1,4 @@
-> **SUP1 0.8.5 / 80501 source update (December 20, 2026):** USB and authenticated MQTT now share the same text command dispatcher; all commands use plain text without rotating tokens. Publish to `suelo/rancho/sup1/cmd` (QoS 1, retain OFF). Subscribe to `suelo/rancho/sup1/status` for a readable retained operational summary, `suelo/rancho/sup1/diag` for the full on-demand engineering report, `suelo/rancho/sup1/response` for other command responses in successive non-retained messages, and `/event` for significant transitions. Broker ACL must permit SUP1 to publish `/response`. `status` answers operational questions; `diag` reports sensor health, networking, relays, SD and OTA internals. `arm`, `disarm`, `reset awg1/awg2`, `policy`, `fault clear`, `health`, `lan`, `schedule sim`, `config`, `reboot`, `ota check/update/acknowledge`, and all other existing USB commands are accepted through MQTT with their existing hardware safety checks. Obsolete recovery tokens/preferences have been retired. PMON data is N/A unless explicitly SIMULATED; pressure remains uninstalled. Source candidate; compile and field status must be reported separately. This notice supersedes the historical SUP MQTT token instructions below.
+> **SUP1 0.8.7 / 80701 (December 26, 2026; source candidate):** USB and authenticated MQTT share plain-text commands. Publish to `suelo/rancho/sup1/cmd` (QoS 1, retain OFF). Subscribe to `/status` (retained operational summary), `/diag`, `/response` and `/event` under `suelo/rancho/sup1`. Direct `reset awg1` / `reset awg2` require no policy, arming, remote enable or fault clear. One-second relay pulse, live contact readiness, 30-second global cooldown, hardware/OTA protection and lifetime counters remain. Reboot confirmation is diagnostic only. No automatic watchdog resets. Compile and field validation pending.
 
 
 > **AWG 0.8.9 source candidate (December 20, 2026):** The original 0.8.7 instructions remain below for devices not yet updated. On 0.8.9, the full existing USB command text is accepted over authenticated MQTT on `suelo/rancho/{awg1|awg2}/cmd` without a rotating token. Subscribe to `/response` for commands, `/diag` for chunked engineering diagnostics, and `/status` for the human-readable operational report. New commands: `water status` and `water seed MILLILITERS` (manual standby, seeds historical production and transfer for that device). Disconnected-Zafro OTA is permitted; connected equipment checks remain. The implementation is **committed source, not installed or field-verified**. See [AWG_MQTT.md](AWG_MQTT.md).\n\n# SUELO — Firmware operator command reference
@@ -139,12 +139,12 @@ Current syntax differs by device; do not substitute proposed common commands unt
 | `mqtt status` | AWG | Broker connection and command service status. |
 | `mqtt off` | AWG | Disable MQTT until reboot; equipment state unchanged. |
 | `mqtt host VALUE`, `mqtt user VALUE`, `mqtt password VALUE` | SUP, HMI | Stage broker settings individually. |
-| `config save` | SUP, HMI | Save staged network settings; reboot to apply. SUP requires disarmed/no pulse and no OTA block. HMI saves Wi-Fi and broker separately, so check for partial save. |
-| `config cancel` | SUP | Discard staged changes, restore current configuration. Disarmed/no pulse. |
-| `config clear` | SUP | Erase network configuration and set reset policy OFF; reboot to apply. Disarmed/no pulse. |
+| `config save` | SUP, HMI | Save staged network settings; reboot to apply. SUP requires no pulse/pending reboot and no OTA block. HMI saves Wi-Fi and broker separately, so check for partial save. |
+| `config cancel` | SUP | Discard staged changes, restore current configuration. No pulse/pending reboot or OTA block. |
+| `config clear` | SUP | Erase network configuration; reboot to apply. No pulse/pending reboot or OTA block. |
 | `mqtt on`, `mqtt off` | HMI | Persistently enable/disable MQTT. Local LAN display remains separate. |
 
-AWG workflow: stop → wifi ssid/password → wifi save → mqtt configure → reboot → diag. SUP workflow: disarm → stage Wi-Fi and MQTT fields → config save → reboot → diag. HMI workflow: stage fields → config save → reboot → diag. Verify actual IP, time and broker connection. Broker host and site addresses belong in deployment guide; no credentials here.
+AWG workflow: stop → wifi ssid/password → wifi save → mqtt configure → reboot → diag. SUP workflow: stage Wi-Fi and MQTT fields → config save → reboot → diag. HMI workflow: stage fields → config save → reboot → diag. Verify actual IP, time and broker connection. Broker host and site addresses belong in deployment guide; no credentials here.
 
 ## 6. Local authenticated communications
 
@@ -156,11 +156,11 @@ AWG workflow: stop → wifi ssid/password → wifi save → mqtt configure → r
 | `health clear`, `lan clear` | AWG | Remove corresponding peer configuration. |
 | `health awg1 IP KEY`, `health awg2 IP KEY` | SUP | Configure corresponding AWG peer. |
 | `health clear awg1`, `health clear awg2` | SUP | Remove corresponding AWG peer. |
-| `health status` | SUP | Peer freshness, state, boot identity and request/verification counters. |
+| `health status` | SUP | Peer freshness, state, boot identity and reboot verification. |
 | `lan peer IP KEY`, `lan clear`, `lan status` | SUP | Configure/remove/report HMI peer, not AWG scheduling peers. |
 | `lan DEVICE IP KEY`, `lan clear DEVICE` | HMI | Configure/remove SUP1, AWG1, AWG2 or PMON peer. HMI does not issue equipment commands. |
 
-AWG peer writes require confirmed standby, recovery ready, disarmed native interface, no AUTO/maintenance/HX activity; queued writes must report SAVED. SUP health changes require disarmed, remote disabled, no pulse/OTA/target verification; SUP HMI peer changes require policy OFF/disarmed. Match peer keys at both ends; verify actual IPs and freshness. LAN scheduling does not depend on WAN or MQTT.
+AWG peer writes require confirmed standby, recovery ready, disarmed native interface, no AUTO/maintenance/HX activity; queued writes must report SAVED. SUP health and HMI peer changes require no pulse, conflicting OTA or pending reboot. Match peer keys at both ends; verify actual IPs and freshness. LAN scheduling does not depend on WAN or MQTT.
 
 ## 7. Supervisor scheduling and earth-tube fan (SUP1)
 
@@ -196,23 +196,13 @@ Schedule settings and simulation are RAM-only. For independent AWG testing use s
 |---|---|---|
 | `reboot` | AWG | Restart ESP only. Requires safe manual equipment state, no transition/OTA/HX/SD activity and cloud/storage quiescence; rechecks safety before restart. Prefer stop first. |
 | `reset` | AWG | Legacy alias of reboot, not a native appliance power cycle. |
-| `reboot` | SUP | Restart SUP ESP with reset outputs inactive; disarmed/no pulse, no OTA block. |
+| `reboot` | SUP | Restart SUP ESP with reset outputs inactive; no pulse/pending reboot or OTA block. |
 | `reboot` | HMI | Restart display ESP; unavailable during OTA busy state. |
-| `arm` | SUP | Arm hardwired reset outputs for current boot after startup guard, hardware/storage and resting-contact checks. Not AWG native arm. |
-| `disarm` | SUP | Disable reset authorization for current boot; active one-second pulse finishes. Does not erase persistent policy. |
-| `policy off`, `policy awg1`, `policy awg2`, `policy both` | SUP | Persist target authorization; local disarmed/no pulse required. Disables current remote authorization; may auto-enable on reboot according to policy. |
-| `policy status`, `fault status` | SUP | Report reset policy and fault state. |
-| `remote on` | SUP | Enable remote reset for current boot; requires armed, broker configured, allowed target, healthy storage/contact state. |
-| `remote off` | SUP | Revoke remote authorization/tokens and pending automatic authorization; does not stop AWGs. |
-| `maintenance on`, `maintenance off` | SUP | Set maintenance flag for current boot; disarmed/no pulse. Invalidates token. |
-| `fault clear` | SUP | Clear reset feedback fault only with healthy hardware/storage and resting contacts; policy becomes OFF, requalify before enabling. |
-| `watchdog status` | SUP | Legacy watchdog/health diagnostics. |
-| `watchdog off` | SUP | Disable legacy watchdog option. |
-| `watchdog on` | SUP | Retired; reports automatic reset retired, does not enable it. |
+| `maintenance on`, `maintenance off` | SUP | Pause site scheduling/logging for current boot; no pulse or conflicting OTA. |
 
 ### `reset awg1` / `reset awg2` — hardwired ESP reset
 
-Use only for deliberate maintenance/recovery. This is a pulse to the AWG EN pin, not a normal stop/start. Check target authorization (policy status), arm, resting relay contacts, no active pulse, cooldown and fault/storage state. The 0.8.5 MQTT command uses exactly `reset awg1` or `reset awg2`, without a token; `remote on` must be enabled for remote relay pulses. The same relay/policy guards as USB still apply. Prefer orderly AWG stop when available.
+Use `reset awg1` or `reset awg2` directly via SUP USB or authenticated MQTT. Prefer orderly AWG stop first when possible. This pulses EN, not a normal stop/start. Hardware readiness, resting contacts, no conflicting OTA/reboot or pulse, and 30-second cooldown apply. NC feedback faults recover automatically when contacts return to normal; reboot verification and counter storage do not gate resets.
 
 Sequence: validate target and pulse blockers → persist in-flight reset → mark target health verification → energize selected reset output for 1000 ms → release and verify contacts → observe target boot/health. No automatic follow-on reset. Inspect health status, fault status and diag. A reset does not automatically restore AWG production. Do not repeat blindly if contacts or target boot are unconfirmed.
 
@@ -246,7 +236,7 @@ AWG journal sequence: acquire sample → validate identity/record → mount SD o
 | `ota check` | AWG, SUP, HMI | Request manifest check without installation. Requires available network/poller and no conflicting update. |
 | `ota update` | AWG, SUP, HMI | Explicit request to check and install eligible firmware; see sequence below. |
 | `ota cancel` | AWG | Cancel pending update request; in-flight check may finish without install. Not an abort of active flash write. |
-| `ota acknowledge` | AWG, SUP, HMI | Acknowledge failure under device-specific safety conditions; not proof of successful update. AWG requires safe compressor state, no active maintenance/boot validation; compressor not released. SUP local only. |
+| `ota acknowledge` | AWG, SUP, HMI | Acknowledge failure under device-specific safety conditions; not proof of successful update. AWG requires safe compressor state, no active maintenance/boot validation; compressor not released. SUP accepts authenticated MQTT or USB when OTA safety checks pass. |
 | `ota event clear` | AWG | Explicitly discard retained OTA event, outside active maintenance/boot validation; not routine. |
 | `ota on`, `ota off` | HMI | Change polling enablement for this boot. |
 | `ota auto on`, `ota auto off` | HMI | Persist automatic OTA setting (legacy HMI behavior; prefer explicit updates). |
@@ -255,7 +245,7 @@ AWG journal sequence: acquire sample → validate identity/record → mount SD o
 
 AWG: stop → verify safe manual state (native known, relay OFF, native OFF or inhibited, idle queue) → ota update → check manifest → recheck eligibility (no AUTO/transition/HX/maintenance/failure/event-storage block) → quiesce storage/cloud → install to alternate application partition → reboot → validate native safe state and required SHT/DS/HX health → report boot pass or latch failure. Do not start production during maintenance. If failure, inspect diag/ota status and acknowledge only after safe state confirmed.
 
-SUP: disarm and verify no reset pulse/target verification, healthy storage/hardware/resting contacts, no unsaved config, startup guard and maintenance conditions as reported by ota status. Update checks manifest, disables reset authorization/outputs, installs, reboots and validates before returning to service. Do not assume reset policy restored safely until diag verified.
+SUP: verify no reset pulse, healthy relay hardware/resting contacts and OTA storage, no unsaved config, startup guard and maintenance conditions as reported by ota status. Update verifies manifest/image, keeps reset outputs inactive, installs, reboots and validates. No reset authorization sequence or target reboot confirmation required.
 
 HMI: request update when not busy, allow preparation/pause of MQTT, install/reboot/validate; no direct equipment actuation. Verify display, version via diag and peer freshness. Do not use automatic updates for field experiments without deliberate decision.
 
@@ -301,7 +291,7 @@ Publish to suelo/rancho/DEVICE/cmd (lowercase device), QoS 1, retain OFF. Read s
 
 AWG read-only exact commands: status, diag, version, memory, zaf status, auto status, ota status. Token-required commands: zaf arm, zaf power on, zaf power off, auto on, auto off, stop, ota check, ota update, start, reboot, reset. Append one space and current 32-character lowercase hexadecimal token. Single use, 120 s lifetime; stale/session-invalid requests rejected. All local guards still apply. For example start TOKEN. No remote calibration, arbitrary native fan/mode or credential configuration.
 
-SUP 0.8.5: all USB commands are available over authenticated MQTT with identical plain-text syntax, without tokens. Use `status` for the readable operational summary, `diag` for complete engineering diagnostics, and `help` for available commands. Responses are chunked on `/response` and `/diag`; MQTT `/status` remains retained. Examples: `fan duty 50`, `schedule 1`, `schedule sim 65 500 150` (explicit simulation), `policy both`, `arm`, `reset awg2`, `ota update`, and `ota acknowledge`. Remote reset pulses additionally require `remote on` (after `arm`), preserving the meaning of `remote off`; relay pulses retain the existing hardware feedback, persisted in-flight state, target authorization and cooldown. No commands are retained.
+SUP 0.8.7: all USB commands are available through authenticated MQTT with identical plain-text syntax. Examples: `fan duty 50`, `schedule 1`, `schedule sim 65 500 150` (explicit simulation), `reset awg2`, `ota update`, `ota acknowledge`. Use `status`, `diag`, and `help`; never retain commands.
 
 HMI accepts only diag, ota status, ota check, ota update on its own command topic. No equipment commands.
 

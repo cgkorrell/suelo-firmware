@@ -31,7 +31,7 @@ struct Target {
  char challenge[33]={},boot[33]={},before[33]={};
  uint32_t sent=0,received=0,uptime=0,verifyAt=0,verifyAccepted=0,accepted=0,rejected=0;
  Production production=Production::LEGACY;uint32_t operatingSeconds=0,commandAccepted=0;
- uint8_t requests=0;HealthState state=HealthState::NONE;BootResult result=BootResult::UNVERIFIED;
+ HealthState state=HealthState::NONE;BootResult result=BootResult::UNVERIFIED;
 };
 class Monitor {
  WiFiUDP udp;bool bound=false;uint32_t bindAt=0;bool tried=false;unsigned next=0;uint32_t tick=0;bool started=false;
@@ -41,15 +41,15 @@ public:
  bool configure(int ch,const char* ip,const char* key){IPAddress a;uint8_t b[36];if(!a.fromString(ip)||a[0]==0||a[0]>=224||!hexKey(key,b+4))return false;for(int i=0;i<4;i++)b[i]=a[i];Preferences p;if(!p.begin("sup1health",false))return false;char k[8];snprintf(k,sizeof k,"target%d",ch);bool ok=p.putBytes(k,b,sizeof b)==sizeof b;p.end();if(ok){t[ch]=Target{};t[ch].ip=a;memcpy(t[ch].key,b+4,32);t[ch].configured=true;}return ok;}
  bool clear(int ch){Preferences p;if(!p.begin("sup1health",false))return false;char k[8];snprintf(k,sizeof k,"target%d",ch);bool ok=!p.isKey(k)||p.remove(k);p.end();if(ok)t[ch]=Target{};return ok;}
  bool fresh(int ch,uint32_t now)const{return t[ch].configured&&t[ch].seen&&!expired(now,t[ch].received,FRESH_MS)&&WiFi.status()==WL_CONNECTED;}
- void beforePulse(int ch,uint32_t now){auto& a=t[ch];a.before[0]=0;if(fresh(ch,now))memcpy(a.before,a.boot,sizeof a.before);a.result=BootResult::UNVERIFIED;a.requests=0;a.waiting=false;}
+ void beforePulse(int ch,uint32_t now){auto& a=t[ch];a.before[0]=0;if(fresh(ch,now))memcpy(a.before,a.boot,sizeof a.before);a.result=BootResult::UNVERIFIED;a.waiting=false;}
  void afterPulse(int ch,bool ok,uint32_t now){auto& a=t[ch];a.result=bootResult(ok,a.before[0]!=0,false,false,false);a.verifyAt=now;a.verifyAccepted=a.accepted;a.waiting=false;}
- void disconnect(){if(bound)udp.stop();bound=false;tried=false;for(auto& a:t){a.seen=false;a.waiting=false;a.requests=0;}}
+ void disconnect(){if(bound)udp.stop();bound=false;tried=false;for(auto& a:t){a.seen=false;a.waiting=false;}}
  void service(uint32_t now){
   if(WiFi.status()!=WL_CONNECTED){disconnect();return;}
   if(!t[0].configured&&!t[1].configured)return;
   if(!bound){if(tried&&!expired(now,bindAt,5000))return;tried=true;bindAt=now;bound=udp.begin(42101)!=0;if(!bound)return;}
   for(int budget=0;budget<2;budget++){int n=udp.parsePacket();if(n<=0)break;char buf[256];IPAddress peer=udp.remoteIP();uint16_t port=udp.remotePort();int r=udp.read((uint8_t*)buf,sizeof(buf)-1);if(n!=r||r<=0||memchr(buf,0,r)||port!=42100)continue;buf[r]=0;accept(buf,peer,now);}
-  for(auto& a:t){if(a.waiting&&expired(now,a.sent,5000)){a.waiting=false;a.requests=0;}}
+  for(auto& a:t){if(a.waiting&&expired(now,a.sent,5000)){a.waiting=false;}}
   if(!started||expired(now,tick,5000)){started=true;tick=now;int ch=next++%2;auto& a=t[ch];if(a.configured){randomHex(a.challenge);char q[80];snprintf(q,sizeof q,"SUPH1 Q %s %s",name(ch),a.challenge);a.sent=now;a.waiting=udp.beginPacket(a.ip,42100)&&udp.write((const uint8_t*)q,strlen(q))==strlen(q)&&udp.endPacket();}}
  }
  // Use the existing authenticated heartbeat challenge once, not a new session or lease.
@@ -75,7 +75,6 @@ public:
   HealthState st=!strcmp(state,"OK")?HealthState::OK:!strcmp(state,"BUSY")?HealthState::BUSY:!strcmp(state,"RESTART_SAFE")?HealthState::RESTART_SAFE:HealthState::NONE;
   char* sep=strrchr(buf,' ');if(!sep||st==HealthState::NONE){a.rejected++;return;}*sep=0;char expected[65];if(!mac(a.key,buf,expected)||!equalMac(tag,expected)){a.rejected++;return;}
   bool same=fresh(ch,now)&&!strcmp(a.boot,boot);if(same&&u<a.uptime){a.rejected++;return;}
-  a.requests=st==HealthState::RESTART_SAFE?(same&&a.state==st?uint8_t(a.requests<2?a.requests+1:2):1):0;
   a.waiting=false;a.seen=true;a.received=now;a.uptime=uint32_t(u);a.state=st;a.production=production;a.operatingSeconds=operatingSeconds;memcpy(a.boot,boot,33);a.accepted++;
  }
 };

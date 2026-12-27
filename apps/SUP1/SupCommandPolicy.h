@@ -4,16 +4,6 @@
 #include <string.h>
 
 namespace supcmd {
-inline bool targetAllowed(uint32_t mask, int ch) {
-  return mask <= 3 && ch >= 0 && ch < 2 && (mask & (1u << ch)) != 0;
-}
-inline int policyMask(const char* s) {
-  if (!strcmp(s,"policy off")) return 0;
-  if (!strcmp(s,"policy awg1")) return 1;
-  if (!strcmp(s,"policy awg2")) return 2;
-  if (!strcmp(s,"policy both")) return 3;
-  return -1;
-}
 inline bool wordIs(const char* start,const char* end,const char* word) {
   return size_t(end-start)==strlen(word) && !strncmp(start,word,size_t(end-start));
 }
