@@ -110,7 +110,7 @@ public:
        scheduleMode,desired,unsigned(bool(plan&1)+bool(plan&2)),unsigned(bool(pending&1)+bool(pending&2)),unsigned(bool(awaitingMask()&1)+bool(awaitingMask()&2)),why);
   out.printf("AWG1: %s | AWG2: %s\n",state(h,0),state(h,1));
  }
- void diagnostics(Print& out)const{
+ void diagnostics(Print& out){
   const auto sensor=[&](const char* label,const suelo::Reading& r){
     const uint32_t age=r.health.ok?uint32_t(millis()-r.health.lastGood):UINT32_MAX;
     out.printf("SENSOR %s valid=%d fresh=%d ok=%lu fail=%lu age_ms=%lu raw_value=%.3f\n",
