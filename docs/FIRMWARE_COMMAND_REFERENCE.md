@@ -30,7 +30,7 @@ See [TELEMETRY_DICTIONARY.csv](TELEMETRY_DICTIONARY.csv), reconciled from the Da
 | `version` | AWG, SUP, HMI | AWG/SUP report identity and build. HMI currently prints READ_ONLY; use diag for version. AWG 80701 contains a stale hardcoded CORE=0.10.6 diagnostic label despite library metadata 0.10.7. |
 | `memory` | AWG, SUP, HMI | Memory/stack/flash diagnostics as implemented by each device. |
 | `diag on`, `diag off` | AWG | Enable/disable periodic detailed diagnostics (current boot). |
-| `log quiet`, `log normal`, `log debug` | AWG | Change service verbosity in RAM; not a storage enable switch. |
+| `log quiet`, `log normal`, `log debug` | AWG | Change service verbosity in RAM; not a storage enable switch. AWG 81401: debug triggers one temporary credential-free ESP-TLS probe per boot after Google Sheets POST certificate verification failure. USB logs `TLS_PROBE BEGIN/END`, CA parse result, clock/library versions, peer IP/chain when available, and decoded verification flags. Use `sheets off`, `log debug`, `sync now`; after capture use `log normal`, `sheets off`. |
 | `telemetry on`, `telemetry off` | AWG | Enable/disable periodic serial telemetry; saved in NVS except during OTA maintenance. Does not disable SD logging. |
 | `telemetry interval SECONDS` | AWG | Serial telemetry period 2–3600 seconds; RAM only, default 10. |
 | `serial stats` | AWG | Engineering serial receive/overflow/invalid-line and loop timing counters. |
