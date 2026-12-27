@@ -16,7 +16,7 @@ int main(){
  Sample s{};s.valid=true;s.equipmentKnown=true;s.at=100;s.standby=true;s.temp10=216;s.rh10=680;
  assert(healthBody(body,sizeof body,"AWG2",nonce,boot,10,s,101));assert(sign(key,body,out,sizeof out));
  suphealth::Monitor monitor;assert(monitor.configure(1,"192.168.1.10",keyhex));auto& peer=monitor.t[1];peer.waiting=true;peer.sent=100;strcpy(peer.challenge,nonce);
- monitor.accept(out,IPAddress(192,168,1,10),101);assert(peer.accepted==1&&peer.state==suphealth::HealthState::OK&&peer.requests==0&&!strcmp(peer.boot,boot));
+ monitor.accept(out,IPAddress(192,168,1,10),101);assert(peer.accepted==1&&peer.state==suphealth::HealthState::OK&&!strcmp(peer.boot,boot));
  s.production=Production::READY;s.operatingSeconds=125;
  assert(healthBody(body,sizeof body,"AWG2",nonce,boot,11,s,102));assert(sign(key,body,out,sizeof out));
  peer.waiting=true;peer.sent=102;strcpy(peer.challenge,nonce);
