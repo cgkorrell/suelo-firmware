@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
 #include "services/TelemetryJournal.h"
 using namespace suelo;
 static CloudSample row(unsigned seq,const char* utc="2026-12-09T12:00:00Z",uint32_t build=40003,const char* boot="0123456789abcdef"){
@@ -44,5 +45,11 @@ int main(){
  SD.files.clear();TelemetryJournal legacy;assert(legacy.begin("AWG1"));assert(legacy.append(row(1,""))==0);SD.files[f2]={};
  staleNewAppendSize=true;assert(legacy.append(row(2))==0);staleNewAppendSize=false;
  assert(SD.exists(f3)&&SD.files[f2].empty());assert(legacy.readBatch(batch)==0&&batch.count==2&&batch.partialTails==0);
+ // SUP1 reuses the encoding/CRC/cursor but has distinct column names.
+ TelemetryJournal sup;assert(sup.begin("SUP1"));auto site=row(1);strcpy(site.recordId,"SUP1-0123456789abcdef-1");strcpy(site.firmware,"0.8.8");site.build=80801;site.values[0]=16.8f;site.values[8]=50;
+ assert(sup.append(site)==0);const auto& supFile=SD.files["/SUELO_SUP1_J1_000001.csv"];
+ std::string supText(supFile.begin(),supFile.end());assert(supText.find("record_id,utc,uptime_ms,plenum_c,plenum_rh,")==0);
+ assert(sup.readBatch(batch)==0&&batch.count==1&&batch.rows[0].values[8]==50);assert(sup.acknowledge(batch)==0);
+ assert(sup.readBatch(batch)==0&&batch.count==0);
  puts("PASS journal: CRC, round trip, 64-bit uptime, unknown UTC, day rotation, immutable IDs/provenance, retry, torn checkpoints, partial tails, corrupt row detection");
 }

@@ -1,3 +1,6 @@
+## 0.10.12 — SUP1 shared telemetry journal and cloud upload
+- SUP1 reuses the existing SD/Sheets workers and v3 envelope with separate local CSV and spreadsheet headers; preserve all AWG journal files, wire schemas, IDs, retries and acknowledgments. Shared Sheets service accepts the existing SUP Wi-Fi/SNTP callbacks, without starting another connectivity worker. Add SD status accessors for SUP1. Receiver v4 adds SUP1 support while retaining AWG v1/v2/v3. SUP1 MQTT skips server certificate verification per user decision; broker login and authenticated OTA remain. Site scheduling no longer creates a STOP solely on lost availability; explicit reduced demand and one-time requests remain. Source candidate; integration/field validation pending.
+
 ## 0.10.11 — independent Sheets configuration and OTA manifest checks
 - AWG `sheets save` no longer requires native standby or idle HX711; existing service validation, uploads-off requirement, NVS save and reboot-to-apply behavior remain. Manifest checks no longer change production eligibility; actual installation/boot/failure maintenance and native control remain unchanged. Source candidate; bench and field validation pending.
 

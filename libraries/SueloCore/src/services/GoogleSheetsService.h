@@ -15,6 +15,8 @@ public:
   uint32_t stackFree() const {return task?uint32_t(uxTaskGetStackHighWaterMark(task)):0;}
   bool begin(const char* device,ConnectivityService& net,SdService& sd,bool storageAvailable);
   bool begin(const char* device,ConnectivityService& net,SdService& sd,bool storageAvailable,const char* version,uint32_t build);
+  // Reuse a supervisor's existing Wi-Fi/SNTP ownership (no new network worker).
+  bool begin(const char* device,SdService& sd,bool storageAvailable,const char* version,uint32_t build,bool (*online)(),bool (*clock)());
   bool configured() const{return ready;}
   bool uploadInFlight() const{return inFlight.load();}
   bool stageUrl(const char*);bool stageKey(const char*);bool save();
@@ -38,7 +40,11 @@ private:
   struct Config {uint32_t magic;char url[256];char key[65];};
   Config config{},staged{};char ns[16]{},id[12]{},boot[17]{};bool ready=false,pendingReboot=false,storageSupported=false;
   char firmwareVersion[40]{};uint32_t firmwareBuild=0;
-  ConnectivityService* network=nullptr;SdService* sd=nullptr;TelemetryJournal journal;
+  ConnectivityService* network=nullptr;bool (*onlineFn)()=nullptr;bool (*clockFn)()=nullptr;
+  bool connected(){return network?network->connected():(onlineFn&&onlineFn());}
+  bool clockSynced(){return network?network->clockSynced():(clockFn&&clockFn());}
+  bool beginCommon(const char* device,SdService& storage,bool storageAvailable,const char* version,uint32_t build);
+  SdService* sd=nullptr;TelemetryJournal journal;
   QueueHandle_t queue=nullptr,eventQueue=nullptr;TaskHandle_t task=nullptr;
   uint32_t seq=0;std::atomic<bool> automatic{false},force{false},inFlight{false},storageEnabled{false},kick{false};
   std::atomic<int> gate{0}; // 0=idle, 1=worker active, 2=OTA pause

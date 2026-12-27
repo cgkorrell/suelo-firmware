@@ -12,7 +12,10 @@
 namespace suelo {
 namespace {
 const char HEADER[]="record_id,utc,uptime_ms,sht_inlet_c,sht_inlet_rh,sht_outlet_c,sht_outlet_rh,inlet_dew_point_c,evap_inlet_c,comp_outlet_c,earth_tube_outlet_c,earth_tube_inlet_c,earth_tube_60_c,earth_tube_120_c,hx_raw,hx_grams,zaf_power,zaf_relay_reported,zaf_inhibit,zaf_lockout,zaf_permission,zaf_fan_code,zaf_status_age_ms,external_pwm_duty,free_heap_bytes,min_heap_bytes,system_state_code,ota_state_code,firmware_version,firmware_build,time_quality_code,crc32\n";
-constexpr uint32_t HLEN=sizeof HEADER-1, MAGIC=0x4a4e4c31;
+const char SUP_HEADER[]="record_id,utc,uptime_ms,plenum_c,plenum_rh,plenum_dew_point_c,earth_inlet_c,earth_60ft_c,earth_120ft_c,earth_delta_c,pressure_pa,fan_pwm_pct,awg1_state_code,awg2_state_code,schedule_mode_code,desired_awgs,selected_mask,battery_soc_pct,solar_w,load_w,power_source_code,cmd_fail_awg1,cmd_fail_awg2,pending_mask,awaiting_mask,fan_ok,reserved_system_state,reserved_ota_state,firmware_version,firmware_build,time_quality_code,crc32\n";
+const char* headerFor(const char* device){return !strcmp(device,"SUP1")?SUP_HEADER:HEADER;}
+constexpr size_t MAX_HEADER=sizeof HEADER>sizeof SUP_HEADER?sizeof HEADER:sizeof SUP_HEADER;
+constexpr uint32_t MAGIC=0x4a4e4c31;
 // All members are explicitly initialized; fixed-size, checksummed checkpoint format.
 struct DiskCursor {uint32_t magic,generation,segment,start,end;char recordId[48];uint32_t crc;};
 static_assert(sizeof(DiskCursor)==72,"checkpoint layout");
@@ -35,7 +38,7 @@ int readLine(File& f,uint32_t off,char* buf,size_t cap,uint32_t& next){
  *newline=0;next=off+uint32_t(newline-buf)+1;return 0;
 }
 // A power cut can leave a prefix of the header. Never overwrite it.
-int header(File& f){char b[sizeof HEADER];size_t n=f.size()<HLEN?size_t(f.size()):HLEN;if(!n)return 2;if(!f.seek(0)||f.read(reinterpret_cast<uint8_t*>(b),n)!=n)return TelemetryJournal::IO;if(memcmp(b,HEADER,n))return TelemetryJournal::CORRUPT;return n==HLEN?0:2;}
+int header(File& f,const char* csv){char b[MAX_HEADER];const size_t headerLen=strlen(csv);size_t n=f.size()<headerLen?size_t(f.size()):headerLen;if(!n)return 2;if(!f.seek(0)||f.read(reinterpret_cast<uint8_t*>(b),n)!=n)return TelemetryJournal::IO;if(memcmp(b,csv,n))return TelemetryJournal::CORRUPT;return n==headerLen?0:2;}
 }
 uint32_t TelemetryJournal::crc32(const void* v,size_t n){auto p=static_cast<const uint8_t*>(v);uint32_t c=~0U;while(n--){c^=*p++;for(int i=0;i<8;++i)c=(c>>1)^(0xedb88320U&uint32_t(0U-(c&1U)));}return ~c;}
 size_t TelemetryJournal::encode(const CloudSample& s,char* out,size_t cap){
@@ -73,19 +76,20 @@ uint32_t TelemetryJournal::lastSegment()const{
  while(hi-lo>1){uint32_t mid=lo+(hi-lo)/2;if(exists(mid))lo=mid;else hi=mid;}return lo;
 }
 int TelemetryJournal::append(const CloudSample& row){
+ const char* csv=headerFor(device_);const size_t headerLen=strlen(csv);
  if(!validDevice(row))return BAD_ID;
  char line[MAX_LINE],scratch[MAX_LINE],p[48];size_t len=encode(row,line,sizeof line);if(!len){Serial.printf("JOURNAL invalid telemetry state=%u ota=%u time_quality=%u\n",unsigned(row.systemState),unsigned(row.otaState),unsigned(row.timeQuality));return BAD_ROW;}
  uint32_t seg=lastSegment();bool fresh=!seg;if(fresh)seg=1;path(p,sizeof p,seg);
  uint32_t offset=0;
- if(!fresh){File f=SD.open(p,FILE_READ);if(!f)return IO;int h=header(f);if(h<0){f.close();return h;}size_t size=f.size();if(size>UINT32_MAX){f.close();return CORRUPT;}
+ if(!fresh){File f=SD.open(p,FILE_READ);if(!f)return IO;int h=header(f,csv);if(h<0){f.close();return h;}size_t size=f.size();if(size>UINT32_MAX){f.close();return CORRUPT;}
   bool rotate=h==2;uint32_t next=0;
-  if(!rotate&&size>HLEN){
+  if(!rotate&&size>headerLen){
    uint8_t tail=0;if(!f.seek(uint32_t(size-1))||f.read(&tail,1)!=1){f.close();return IO;}
    if(tail!='\n'){Serial.println("JOURNAL incomplete tail preserved; rotate segment");rotate=true;}
    else {
     // Retry after an ambiguous write/verification error: do not append identical tail again.
-    if(size>=HLEN+len&&f.seek(uint32_t(size-len))&&f.read(reinterpret_cast<uint8_t*>(scratch),len)==len&&!memcmp(scratch,line,len)){f.close();return OK;}
-    int rc=readLine(f,HLEN,scratch,sizeof scratch,next);CloudSample first{};if(rc||!decode(scratch,first)||!validDevice(first)){f.close();return rc<0?rc:CORRUPT;}
+    if(size>=headerLen+len&&f.seek(uint32_t(size-len))&&f.read(reinterpret_cast<uint8_t*>(scratch),len)==len&&!memcmp(scratch,line,len)){f.close();return OK;}
+    int rc=readLine(f,headerLen,scratch,sizeof scratch,next);CloudSample first{};if(rc||!decode(scratch,first)||!validDevice(first)){f.close();return rc<0?rc:CORRUPT;}
     rotate=strncmp(first.utc,row.utc,10)!=0;
    }
   }
@@ -104,13 +108,14 @@ int TelemetryJournal::append(const CloudSample& row){
  }
  File f=SD.open(p,FILE_APPEND);if(!f)return IO;
  if(f.size()!=offset){Serial.printf("JOURNAL append size conflict: %s expected=%lu actual=%llu\n",p,(unsigned long)offset,(unsigned long long)f.size());f.close();return CONFLICT;}
- if(fresh){if(f.write(reinterpret_cast<const uint8_t*>(HEADER),HLEN)!=HLEN){f.close();return IO;}offset=HLEN;}
+ if(fresh){if(f.write(reinterpret_cast<const uint8_t*>(csv),headerLen)!=headerLen){f.close();return IO;}offset=headerLen;}
  if(f.write(reinterpret_cast<const uint8_t*>(line),len)!=len){f.close();return IO;}
  f.flush();f.close();f=SD.open(p,FILE_READ);if(!f)return IO;bool ok=f.size()==uint64_t(offset)+len&&f.seek(offset)&&f.read(reinterpret_cast<uint8_t*>(scratch),len)==len&&!memcmp(line,scratch,len);f.close();return ok?OK:IO;
 }
 bool TelemetryJournal::verifyCursor(const JournalCursor& c) const{
- if(!c.generation||!c.segment||c.segment>MAX_SEGMENT||c.start<HLEN||c.end<=c.start||c.end-c.start>=MAX_LINE||!memchr(c.recordId,0,sizeof c.recordId))return false;
- char p[48],line[MAX_LINE];path(p,sizeof p,c.segment);File f=SD.open(p,FILE_READ);if(!f)return false;uint32_t next=0;int rc=header(f);if(!rc)rc=readLine(f,c.start,line,sizeof line,next);f.close();CloudSample row{};return !rc&&next==c.end&&decode(line,row)&&validDevice(row)&&!strcmp(row.recordId,c.recordId);
+ const char* csv=headerFor(device_);const size_t headerLen=strlen(csv);
+ if(!c.generation||!c.segment||c.segment>MAX_SEGMENT||c.start<headerLen||c.end<=c.start||c.end-c.start>=MAX_LINE||!memchr(c.recordId,0,sizeof c.recordId))return false;
+ char p[48],line[MAX_LINE];path(p,sizeof p,c.segment);File f=SD.open(p,FILE_READ);if(!f)return false;uint32_t next=0;int rc=header(f,csv);if(!rc)rc=readLine(f,c.start,line,sizeof line,next);f.close();CloudSample row{};return !rc&&next==c.end&&decode(line,row)&&validDevice(row)&&!strcmp(row.recordId,c.recordId);
 }
 bool TelemetryJournal::loadSlot(bool b,JournalCursor& c)const{
  char p[48];checkpointPath(p,sizeof p,b);if(!SD.exists(p))return false;File f=SD.open(p,FILE_READ);DiskCursor d{};bool ok=f&&f.size()==sizeof d&&f.read(reinterpret_cast<uint8_t*>(&d),sizeof d)==sizeof d;f.close();
@@ -124,14 +129,15 @@ int TelemetryJournal::writeSlot(bool b,const JournalCursor& c)const{
  JournalCursor verify{};return loadSlot(b,verify)&&same(c,verify)?OK:CHECKPOINT;
 }
 int TelemetryJournal::readBatch(JournalBatch& b){
+ const char* csv=headerFor(device_);const size_t headerLen=strlen(csv);
  b.count=0;b.partialTails=0;b.before=loadCursor();b.after=b.before;uint32_t seg=b.before.segment?b.before.segment:1,off=b.before.end;char p[48],line[MAX_LINE];
  // Bound work per call even if many partially written segments follow a power failure.
  for(unsigned inspected=0;inspected<32&&seg<=MAX_SEGMENT;++inspected,++seg,off=0){
   path(p,sizeof p,seg);if(!SD.exists(p)){if(seg==b.before.segment)return CORRUPT;return OK;}
-  File f=SD.open(p,FILE_READ);if(!f)return b.count?OK:IO;int h=header(f);
+  File f=SD.open(p,FILE_READ);if(!f)return b.count?OK:IO;int h=header(f,csv);
   if(h<0){f.close();return b.count?OK:h;}
   if(h==2){if(f.size())++b.partialTails;f.close();continue;}
-  if(!off)off=HLEN;
+  if(!off)off=headerLen;
   for(;;){uint32_t next=0;int rc=readLine(f,off,line,sizeof line,next);if(rc==1||rc==2){if(rc==2)++b.partialTails;break;}if(rc<0){f.close();return b.count?OK:rc;}
    CloudSample& row=b.rows[b.count];if(!decode(line,row)||!validDevice(row)){f.close();return b.count?OK:CORRUPT;}
    b.after.segment=seg;b.after.start=off;b.after.end=next;strcpy(b.after.recordId,row.recordId);off=next;++b.count;

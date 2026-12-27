@@ -16,9 +16,15 @@ bool GoogleSheetsService::begin(const char* device,ConnectivityService& net,SdSe
   return begin(device,net,storage,storageAvailable,OTAConfig::VERSION,OTAConfig::BUILD);
 }
 bool GoogleSheetsService::begin(const char* device,ConnectivityService& net,SdService& storage,bool storageAvailable,const char* version,uint32_t build){
+  network=&net;return beginCommon(device,storage,storageAvailable,version,build);
+}
+bool GoogleSheetsService::begin(const char* device,SdService& storage,bool storageAvailable,const char* version,uint32_t build,bool (*online)(),bool (*clock)()){
+  if(!online||!clock)return false;onlineFn=online;clockFn=clock;return beginCommon(device,storage,storageAvailable,version,build);
+}
+bool GoogleSheetsService::beginCommon(const char* device,SdService& storage,bool storageAvailable,const char* version,uint32_t build){
   if(!version||!version[0]||strlen(version)>=sizeof firmwareVersion||!build)return false;
   strcpy(firmwareVersion,version);firmwareBuild=build;
-  if(!device||strlen(device)>=sizeof id||strlen(device)+6>=sizeof ns)return false;strcpy(id,device);snprintf(ns,sizeof ns,"sheet_%.9s",id);network=&net;sd=&storage;storageSupported=storageAvailable&&journal.begin(device);
+  if(!device||strlen(device)>=sizeof id||strlen(device)+6>=sizeof ns)return false;strcpy(id,device);snprintf(ns,sizeof ns,"sheet_%.9s",id);sd=&storage;storageSupported=storageAvailable&&journal.begin(device);
   snprintf(boot,sizeof boot,"%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random());
   Preferences p;if(p.begin(ns,true)){if(p.getBytesLength("cfg")==sizeof config)p.getBytes("cfg",&config,sizeof config);p.end();}
   bool valid=config.magic==MAGIC&&memchr(config.url,0,sizeof config.url)&&memchr(config.key,0,sizeof config.key)&&validUrl(config.url)&&validKey(config.key);
@@ -41,7 +47,7 @@ bool GoogleSheetsService::enqueue(CloudSample s,bool test){
   strncpy(s.firmware,firmwareVersion,sizeof s.firmware-1);s.build=firmwareBuild;
   s.uptime=uint64_t(esp_timer_get_time())/1000;
   s.utc[0]=0;s.timeQuality=0;
-  if(network->clockSynced()&&ConnectivityService::utc(s.utc,sizeof s.utc))s.timeQuality=network->connected()?1:2;
+  if(clockSynced()&&ConnectivityService::utc(s.utc,sizeof s.utc))s.timeQuality=connected()?1:2;
   else ++unsynced; // Retained, not dropped. Unknown UTC is explicitly blank.
   if(xQueueSend(queue,&s,0)!=pdPASS){++lost;return false;}if(test&&ready&&!pendingReboot){force.store(true);kick.store(true);}return true;
 }
@@ -78,8 +84,8 @@ void GoogleSheetsService::run(){
   RetryBackoff uploadBackoff,eventBackoff;bool wasConnected=false;
   for(;;){
     vTaskDelay(pdMS_TO_TICKS(250));int expected=0;if(!gate.compare_exchange_strong(expected,1))continue;GateRelease release{gate};
-    bool storage=storageEnabled.load();bool online=ready&&(automatic.load()||force.load())&&network->connected()&&network->clockSynced();
-    uint32_t now=millis();bool connected=network->connected();if(connected&&!wasConnected){uploadBackoff.reset();eventBackoff.reset();next=now;nextRead=now;nextEvent=now;}wasConnected=connected;
+    bool storage=storageEnabled.load();bool online=ready&&(automatic.load()||force.load())&&connected()&&clockSynced();
+    uint32_t now=millis();bool linkUp=connected();if(linkUp&&!wasConnected){uploadBackoff.reset();eventBackoff.reset();next=now;nextRead=now;nextEvent=now;}wasConnected=linkUp;
     if(kick.exchange(false)){nextRead=now;next=now;nextWrite=now;nextCheckpoint=now;draining=true;}
      auto storageResult=[&](int rc,bool& fault){if(rc==-10)return;
        fault=rc!=0;storageFault.store(writeFault||readFault||ackFault);

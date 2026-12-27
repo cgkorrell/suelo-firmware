@@ -14,7 +14,6 @@
 #include <esp_system.h>
 #include <time.h>
 #include <atomic>
-#include "broker_ca.h"
 #include "SupVersion.h"
 #include "SupCommandPolicy.h"
 #include "SupOtaPolicy.h"
@@ -84,13 +83,13 @@ bool wifiWasUp = false, statusDirty = true, statusAttempted = false;
 uint32_t lastWiFiTry = 0, lastMqttTry = 0, lastStatusTry = 0, lastStatus = 0;
 bool wifiAttempted = false, mqttAttempted = false;
 uint32_t resetCount[2] = {0,0}, remoteRejected = 0, wifiAttempts = 0, mqttAttempts = 0;
-char pending[256] = {}, clientId[48] = {};
+char pending[320] = {}, clientId[48] = {};
 bool maintenance=false, rebootPending=false, commandFromMqtt=false;
 uint32_t wifiDrops=0, mqttDrops=0;
 bool commandPending = false, malformedPending = false;
 char lastEvent[160] = "BOOT: outputs inactive";
 bool eventPending = false;
-char line[256]; size_t lineLen = 0; bool lineOverflow = false;
+char line[320]; size_t lineLen = 0; bool lineOverflow = false;
 suphealth::Monitor health;
 bool healthStorageOK=true;
 uint32_t contactFaults[2]={0,0}; // session occurrence counts, not lifetime
@@ -180,7 +179,7 @@ bool savePolicy() {
   return storageOK;
 }
 bool elapsed(uint32_t start, uint32_t interval) { return uint32_t(millis()-start) >= interval; }
-bool clockValid() { return time(nullptr) >= 1767225600; } // 2026-01-01 UTC; TLS still verifies cert validity
+bool clockValid() { return time(nullptr) >= 1767225600; } // 2026-01-01 UTC; used for telemetry and authenticated OTA
 bool wifiConfigured() { return cfg.ssid[0] != '\0'; }
 bool brokerConfigured() { return cfg.host[0] && cfg.user[0] && cfg.mqttPass[0]; }
 void outputsOff() { for (auto p : PINS) gpio_set_level(p, INACTIVE); }
@@ -365,7 +364,7 @@ bool otaCommand(const String& s){
     if(!otaReady||otaBlocked()||otaCheckPending||!otaOnline()||!otaClock()){event("OTA_REJECT unavailable, busy or fault latched");return true;}
     if(s=="ota update"&&!otaSafe()){event("OTA_REJECT interlock");return true;}
     if(!otaPoll.requestOnce()){event("OTA_CHECK_REJECT unavailable");return true;}
-    otaCheckPending=true;otaRequested=s=="ota update";otaRequestAt=millis();
+    otaCheckPending=true;otaRequested=s=="ota update";otaRequestAt=millis();site.pauseCloud(true);
     event(s=="ota update"?"OTA_UPDATE_REQUESTED":"OTA_CHECK_REQUESTED");return true;
   }
   if(otaInstalling||otaBootPending||otaRequested){console.println("OTA_REJECT busy");return true;}
@@ -433,6 +432,7 @@ void help() {
   console.println("Config applies on reboot. Reset feedback recovers automatically.");
   console.println("health awg1/awg2 IP KEY | health clear awg1/awg2 | health status | memory");
   console.println("fan duty 0/50..100 | fan status | sensors status | sensors inventory | sd on/off/status");
+  console.println("sheets status | url URL | key KEY | save | on | off | sync status | sync now");
   console.println("schedule off/0/1/2/auto/status | schedule limits MIN_C MIN_RH SOC1 SOC2 SOLAR1_W SOLAR2_W | schedule sim SOC SOLAR_W LOAD_W | schedule sim off");
   console.println("MQTT topic suelo/rancho/sup1/cmd: same commands as USB, no tokens; replies /response, diagnostics /diag. Never retain commands.");
 }
@@ -550,7 +550,7 @@ void serviceNetwork() {
     return;
   }
   if(!wifiWasUp) { wifiWasUp=true; console.printf("WIFI connected IP=%s RSSI=%d\n",WiFi.localIP().toString().c_str(),WiFi.RSSI()); configTime(0,0,"pool.ntp.org","time.google.com"); mqttAttempted=false; }
-  if(!brokerConfigured() || !clockValid()) { if(mqttReady) loseSession(); return; }
+  if(!brokerConfigured()) { if(mqttReady) loseSession(); return; }
   if(suelo::HttpsTransport::mqttPauseRequested()||otaInstalling){
     if(mqttReady&&mqtt.connected()){mqtt.publish(TOPIC_AVAIL,"offline",true);mqtt.disconnect();}
     if(mqttReady||mqttTlsOwned)loseSession();
@@ -561,12 +561,12 @@ void serviceNetwork() {
     if(mqttAttempted && !elapsed(lastMqttTry,15000)) return;
     if(!suelo::HttpsTransport::tryAcquireMqtt())return;
     mqttTlsOwned=true; mqttAttempted=true; lastMqttTry=millis(); mqttAttempts++; statusDirty=true;
-    tls.stop(); tls.setCACert(BROKER_CA); tls.setHandshakeTimeout(8);
+    tls.stop(); tls.setInsecure(); tls.setHandshakeTimeout(8);
     bool ok=mqtt.connect(clientId,cfg.user,cfg.mqttPass,TOPIC_AVAIL,1,true,"offline",true);
     suelo::HttpsTransport::release();
     if(!ok) { console.printf("MQTT connect failed state=%d\n",mqtt.state()); loseSession(); return; }
     if(!mqtt.subscribe(TOPIC_CMD,1) || !mqtt.publish(TOPIC_AVAIL,"online",true)) { loseSession(); return; }
-    mqttReady=true; console.println("MQTT connected (TLS); command subscription requested");
+    mqttReady=true; console.println("MQTT connected (TLS, server verification disabled); command subscription requested");
     statusDirty=true;
   }
   if(!mqtt.loop()) { loseSession(); return; }
@@ -618,7 +618,7 @@ void setup() {
   otaPoll.enable(false);
   otaReady=suelo::HttpsTransport::begin()&&otaPoll.begin("SUP1",VERSION,BUILD,otaOnline,otaClock)&&otaInstaller.begin();
   if(!otaReady)console.println("OTA unavailable; verify dual application partition scheme and heap");
-  site.begin();
+  site.begin(VERSION,BUILD,otaOnline,otaClock);
   console.printf("\nSUELO SUP1(r2) | %s | build=%u | INTEGRATION CANDIDATE\n",VERSION,BUILD);
   console.println("RESET OUTPUTS INACTIVE; explicit USB/MQTT resets");help();printStatus();
 }
@@ -628,6 +628,7 @@ void loop() {
   if(pulseChannel>=0) { delay(1); return; }
   serviceSerial();
   serviceOta();
+  site.pauseCloud(otaBlocked()||otaCheckPending||otaRequested);
   if(pulseChannel<0) serviceNetwork();
   if(pulseChannel<0) serviceHealth();
   if(pulseChannel<0){

@@ -2,7 +2,7 @@
 #include <stdint.h>
 namespace suelo {
 // Immutable acquisition identity, including provenance from the collecting firmware.
-// Values: same order as legacy Sheets fields; NaN means unavailable.
+// Values: AWG legacy Sheets order, or SUP1 site order defined in SupSite.h and cloud/Code.gs; NaN means unavailable.
 struct CloudSample {
  char recordId[48];
  char utc[25];

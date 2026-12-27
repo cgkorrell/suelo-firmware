@@ -35,3 +35,24 @@ console.log('PASS v3: v2 migration, original row preservation, unknown UTC, mixe
 for (let state=4;state<=10;state++){let a=row(300+state);a[26]=state;a[28]='0.5.0-rc1';a[29]=50001;assert.equal(post({...base,rows:[a]}),'OK:'+a[0]+':1');assert.equal(tables.AWG1.data.at(-1)[28],['AUTO_WAIT','AUTO_STARTING','AUTO_RUN','AUTO_DEFROST','AUTO_FAULT','AUTO_STOPPING','AUTO_RECOVER'][state-4]);}
 let badState=row(399);badState[26]=11;assert.equal(post({...base,rows:[badState]}),'ERR:schema');
 console.log('PASS autonomous state schema extension');
+
+// SUP1 uses the same v3 transport and separate site schema; dedup does not touch AWG rows.
+const sup=['SUP1-0123456789abcdef-1','2026-12-27T08:00:00Z',1234,16.8,64,10,15,null,17,-2,null,50,7,3,1,1,2,null,null,null,0,0,0,0,0,1,0,0,'0.8.8',80801,1];
+assert.equal(sup.length,31);
+const supBase={v:3,key,device:'SUP1',rows:[sup]};
+assert.equal(post(supBase),'OK:'+sup[0]+':1');
+assert.equal(tables.SUP1.data[0].length,33);
+assert.equal(tables.SUP1.data[1][11],50);
+assert.equal(tables.SUP1.data[1][12],'UNAVAILABLE');
+assert.equal(tables.SUP1.data[1][13],'ON');
+assert.equal(tables.SUP1.data[1][14],'FIXED');
+assert.equal(tables.SUP1.data[1][16],'AWG2');
+assert.equal(tables.SUP1.data[1][20],'NONE');
+assert.equal(tables.SUP1.data[1][10],'');
+assert.equal(tables.SUP1.data[1][27],80801);
+assert.equal(post(supBase),'OK:'+sup[0]+':1');
+assert.equal(tables.SUP1.data.length,2);
+assert.equal(post({...supBase,v:2}),'ERR:schema');
+let invalidSup=sup.slice();invalidSup[12]=99;
+assert.equal(post({...supBase,rows:[invalidSup]}),'ERR:schema');
+console.log('PASS SUP1 separate schema, missing sensor/power, states and deduplication');

@@ -11,6 +11,9 @@ public:
  bool begin(int cs,int clk,int mosi,int miso);
  bool available() const {return task!=nullptr;}
  bool busy() const {return working.load();}
+ bool healthy() const {return jobs.load()!=0&&result.load()==0;}
+ uint32_t successfulJobs() const {const auto e=errors.load(),j=jobs.load();return j>=e?j-e:0;}
+ uint32_t failedJobs() const {return errors.load();}
  bool mounted() const {return mountedFlag.load();}
  bool request(Job job);
  // Synchronous only for the background cloud worker; callback executes on SD worker.
