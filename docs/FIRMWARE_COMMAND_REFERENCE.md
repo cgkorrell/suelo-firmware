@@ -1,3 +1,5 @@
+> **AWG 0.8.16 / 81601 source candidate:** `sheets save` is independent of ZAFRO and HX state; use `sheets off`, stage URL/key, save and reboot. Manifest checks do not mark AWG production unavailable. Actual installation maintenance, native equipment behavior and SD journal delivery are unchanged. Compile/bench/field status separate.
+
 > **AWG 0.8.15 / 81501 source candidate:** Sheets and AWG MQTT use TLS without server certificate authentication; existing keys/passwords, SD ACK/replay, native commands and authenticated GitHub OTA remain. MQTT no longer waits for NTP. User accepts active-interception risk. Existing MQTT pause/reconnect during HTTPS remains until memory measurements justify simplification. No new commands or configuration; compile/bench/field status separate.
 
 > **SUP1 0.8.7 / 80701 (December 26, 2026; source candidate):** USB and authenticated MQTT share plain-text commands. Publish to `suelo/rancho/sup1/cmd` (QoS 1, retain OFF). Subscribe to `/status` (retained operational summary), `/diag`, `/response` and `/event` under `suelo/rancho/sup1`. Direct `reset awg1` / `reset awg2` require no policy, arming, remote enable or fault clear. One-second relay pulse, live contact readiness, 30-second global cooldown, hardware/OTA protection and lifetime counters remain. Reboot confirmation is diagnostic only. No automatic watchdog resets. Compile and field validation pending.
@@ -224,7 +226,7 @@ Sequence: validate target and pulse blockers → persist in-flight reset → mar
 | `sync now` | AWG | Request journal replay; configured cloud service required. |
 | `sheets status` | AWG | Upload configuration/queue/ACK/failure status. |
 | `sheets url VALUE`, `sheets key VALUE` | AWG | Stage receiver URL and key. |
-| `sheets save` | AWG | Save staged receiver config; confirmed standby, idle HX, Sheets off, valid settings; reboot to apply. |
+| `sheets save` | AWG | Save staged receiver config; Sheets off, no active sync/upload, valid URL/key and NVS; reboot to apply. AWG 81601 does not require connected ZAFRO or idle HX. |
 | `sheets on`, `sheets off` | AWG | Persist automatic upload enable/disable. Off does not stop SD logging; in-flight upload may finish. |
 | `sheets test` | AWG | Queue test sample when configuration or SD enablement and queue permit; verify status rather than assuming upload success. |
 
@@ -235,7 +237,7 @@ AWG journal sequence: acquire sample → validate identity/record → mount SD o
 | Command | Devices | Description |
 |---|---|---|
 | `ota status` | AWG, SUP, HMI | Current candidate, installer/boot validation/failure status as implemented. |
-| `ota check` | AWG, SUP, HMI | Request manifest check without installation. Requires available network/poller and no conflicting update. |
+| `ota check` | AWG, SUP, HMI | Request manifest check without installation. Requires available network/poller and no conflicting update. AWG 81601 manifest checks do not change production eligibility. |
 | `ota update` | AWG, SUP, HMI | Explicit request to check and install eligible firmware; see sequence below. |
 | `ota cancel` | AWG | Cancel pending update request; in-flight check may finish without install. Not an abort of active flash write. |
 | `ota acknowledge` | AWG, SUP, HMI | Acknowledge failure under device-specific safety conditions; not proof of successful update. AWG requires safe compressor state, no active maintenance/boot validation; compressor not released. SUP accepts authenticated MQTT or USB when OTA safety checks pass. |

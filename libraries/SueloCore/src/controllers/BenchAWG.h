@@ -94,7 +94,7 @@ public:
     if(enableLan){mqtt=new(std::nothrow) AwgMqttService;if(mqtt&&!mqtt->begin(id,firmwareVersion,firmwareBuild,network)){delete mqtt;mqtt=nullptr;}if(!mqtt)console.println("AWG MQTT unavailable; control unaffected");console.attach(mqtt);}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     console.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.10 | INTEGRATION CANDIDATE\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.11 | INTEGRATION CANDIDATE\n",id,firmwareVersion,(unsigned long)firmwareBuild);
     console.println("ZAF heartbeat automatic; no production request at boot. Native protection retained.");
     console.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -507,12 +507,13 @@ private:
     }
     operatingAt=now;operatingLast=on;powerLast=power;operatingSeen=true;
   }
-  bool productionBlocked()const{return maintenance||bootPending||failedMaintenance||otaRequestPending||zaf.txMuted();}
+  // Manifest checks are read-only; actual installation enters maintenance.
+  bool productionBlocked()const{return maintenance||bootPending||failedMaintenance||zaf.txMuted();}
   lanproto::Production productionState(){
     using P=lanproto::Production;
     auto i=controlInput();
     if(stopPending||control.state==AutoAWGPolicy::STOPPING)return P::STOPPING;
-    if(!maintenance&&!bootPending&&!failedMaintenance&&!otaRequestPending&&control.productionRequested()&&(control.state==AutoAWGPolicy::RECOVER||control.verifyingNative()))return P::STARTING;
+    if(!maintenance&&!bootPending&&!failedMaintenance&&control.productionRequested()&&(control.state==AutoAWGPolicy::RECOVER||control.verifyingNative()))return P::STARTING;
     if(productionBlocked()||control.state==AutoAWGPolicy::FAULT||!i.valid||!recovery.ready())return P::UNAVAILABLE;
     if(startPowerPending||autoEnablePending||control.state==AutoAWGPolicy::WAIT||control.state==AutoAWGPolicy::STARTING)return P::STARTING;
     if(control.state==AutoAWGPolicy::RUN||control.state==AutoAWGPolicy::DEFROST||i.relay)return P::ON;
@@ -765,7 +766,7 @@ private:
   void report(){char text[900]{};formatStatus(text,sizeof text);console.print(text);}
   void serviceDiag(){
     switch(diagStep++){
-      case 1: console.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.10 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: console.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.11 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus(console);hx.printStatus(console);break;
       case 9: printAWGControl();break;
@@ -877,7 +878,7 @@ private:
     else if(!strcmp(line,"sheets status"))sheets.printStatus(console);
     else if(!strncmp(line,"sheets url ",11))console.println(sheets.stageUrl(line+11)?"Sheets URL staged":"Sheets URL rejected");
     else if(!strncmp(line,"sheets key ",11))console.println(sheets.stageKey(line+11)?"Sheets key staged":"Sheets key rejected");
-    else if(!strcmp(line,"sheets save"))console.println(standbyIdle()&&!hx.busy()&&!sheets.enabled()&&sheets.save()?"Sheets saved; reset to apply":"Rejected: standby, Sheets off, valid configuration required");
+    else if(!strcmp(line,"sheets save"))console.println(sheets.save()?"Sheets saved; reset to apply":"Rejected: Sheets off, no active sync/upload, valid URL/key and NVS required");
     else if(!strcmp(line,"sheets on")){if(sheets.enable()){if(!sdBootEnabled)lastCloud=millis()-60000;console.println(savePreference("sheetson",true)?"Sheets ON (persistent)":"Sheets ON (RAM only: NVS save failed)");}else console.println("Sheets not configured or reset required");}
     else if(!strcmp(line,"sheets off")){sheets.disable();console.println(savePreference("sheetson",false)?"Sheets OFF (persistent); SD logging continues if enabled; in-flight request may finish":"Sheets OFF (RAM only: NVS save failed)");}
     else if(!strcmp(line,"sheets test"))console.println(cloudSample(true)?"Sheets test queued":"Sheets test rejected: check config or SD enablement and queue");
@@ -891,7 +892,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))console.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime(console);
     else if(!strcmp(line,"time sync"))console.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.10 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.11 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"inventory")){console.println("JTMP:");tmp.printInventory(console);}
     else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))console.println(calibrationAllowed()&&hx.tare()?"Tare started":"Rejected: confirmed standby and idle HX required");

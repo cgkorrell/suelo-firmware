@@ -1,3 +1,6 @@
+## 0.10.11 — independent Sheets configuration and OTA manifest checks
+- AWG `sheets save` no longer requires native standby or idle HX711; existing service validation, uploads-off requirement, NVS save and reboot-to-apply behavior remain. Manifest checks no longer change production eligibility; actual installation/boot/failure maintenance and native control remain unchanged. Source candidate; bench and field validation pending.
+
 ## 0.10.10 — simplified experimental cloud connectivity
 - Google Sheets HTTPS and AWG MQTT TLS use `setInsecure()` intentionally; retain encryption, existing Sheets key and broker username/password, but no server certificate authentication. Remove temporary Sheets TLS probe and AWG-specific CA dependencies. MQTT no longer waits for NTP; telemetry time handling is unchanged. Keep shared TLS/SD memory coordination, authenticated GitHub OTA, native equipment control and journal ACK/replay unchanged. User accepts interception risk; source candidate, not bench or field qualified.
 
