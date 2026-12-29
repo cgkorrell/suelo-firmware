@@ -9,7 +9,7 @@
 
 > **AWG 0.8.9 source candidate (December 20, 2026):** The original 0.8.7 instructions remain below for devices not yet updated. On 0.8.9, the full existing USB command text is accepted over authenticated MQTT on `suelo/rancho/{awg1|awg2}/cmd` without a rotating token. Subscribe to `/response` for commands, `/diag` for chunked engineering diagnostics, and `/status` for the human-readable operational report. New commands: `water status` and `water seed MILLILITERS` (manual standby, seeds historical production and transfer for that device). Disconnected-Zafro OTA is permitted; connected equipment checks remain. The implementation is **committed source, not installed or field-verified**. See [AWG_MQTT.md](AWG_MQTT.md).\n\n# SUELO — Firmware operator command reference
 
-Updated December 17, 2026. Source baseline: AWG1/AWG2 0.8.7 (80701), SUP1 0.8.3 (80301), HMI1 0.2.3 (20301), branch feature/awg-common. AWG 80701 compiled and initially bench operated; extended recovery logging validation pending. PMON is a scaffold, not an operational power monitor.
+Updated December 17, 2026. Source baseline: AWG1/AWG2 0.8.7 (80701), SUP1 0.8.3 (80301), HMI1 0.2.3 (20301), branch feature/awg-common. AWG 80701 compiled and initially bench operated; extended recovery logging validation pending. PMON on this baseline is a scaffold; the separate PMON 0.1.0 / 1001 field integration candidate is documented in section 14.
 
 This is the current interface, not a proposed future interface. Maintain this document with command changes. All commands below are USB serial (115200 baud, newline) unless the MQTT section explicitly permits remote use. Replace uppercase argument placeholders with actual values. Never include real credentials in logs or documentation. A slash between alternatives means choose one; it is not literal syntax. A request accepted or queued is not proof of completion. Use the verification command indicated. NVS means nonvolatile ESP32 configuration.
 
@@ -301,7 +301,45 @@ SUP 0.8.7: all USB commands are available through authenticated MQTT with identi
 
 HMI accepts only diag, ota status, ota check, ota update on its own command topic. No equipment commands.
 
-## 14. Reconciliation backlog (proposed, not implemented)
+## 14. PMON 0.1.0 / 1001 (field integration branch)
+
+Source: [PMON.ino at compiled commit 00ecf430](https://github.com/cgkorrell/suelo-firmware/blob/00ecf430ca91232546f4271e800c5768cb38521e/apps/PMON/PMON.ino). This command set is from the separately compiled PMON integration candidate installed by USB at Rancho La Victoria on December 28–29. Main's PMON application remains a scaffold. Local Wi-Fi provisioning, NVS persistence and the standard OTA partition migration are verified on hardware; MQTT connection, OTA transfer and connected-equipment measurements remain unverified. No PMON OTA release has been published.
+
+### USB startup configuration (19200 baud, Newline)
+
+UART0 receives USB on GPIO3 for eight seconds after boot, then moves RX to GPIO27 for the southwest Victron; USB becomes diagnostic output only. Send `help` immediately after EN/reset. A completed nonempty command holds setup open until `run` or `reboot`. Credentials are not echoed. Use actual values without placeholder brackets.
+
+| Command | Description |
+|---|---|
+| `help` | List setup commands and hold setup open. |
+| `wifi ssid VALUE` | Stage Wi-Fi SSID. |
+| `wifi password VALUE` | Stage Wi-Fi password. |
+| `config save` | Persist staged Wi-Fi credentials to NVS; reboot to apply. |
+| `wifi save` | Alias for `config save`; implemented even though not listed in setup help. |
+| `wifi status` | Print shared Wi-Fi status. |
+| `mqtt configure pmon PASSWORD` | Save dedicated PMON broker credentials; reboot to apply. Broker host is built in. Create pmon authentication and restricted ACL in EMQX first. |
+| `reboot` | Restart ESP. |
+| `run` | Exit setup and resume power monitoring without reboot. Does not apply credentials requiring reboot. |
+
+### Authenticated MQTT commands (normal operation)
+
+Use `suelo/rancho/pmon/cmd` with QoS 1, retain OFF, plain text. PMON must have WAN access to EMQX. Allow PMON to subscribe to its own cmd topic and publish its own status, diag, response, event and availability topics. Do not send credentials over MQTT.
+
+| Command | Description |
+|---|---|
+| `help` | List supported remote commands. |
+| `status` | Short power/network report; absent or stale inputs are N/A. |
+| `diag` | Same current report as status, sent to diag topic. |
+| `version` | Device identity, firmware version and build. |
+| `wifi status` | Wi-Fi connected flag and IP. |
+| `ota status` | OTA readiness, poll state, candidate build, HTTP result, installer state, bytes and error. |
+| `ota check` | Request authenticated manifest check; does not install. Requires ready OTA services, Wi-Fi and synchronized clock; rejected if another check is pending. |
+| `ota update` | Check manifest and install only a newer validated PMON image; activates/reboots on successful verification. Same prerequisites; no update should be attempted until an approved image is published. |
+| `reboot` | Restart when no OTA check or installation is active; SD queue retained. |
+
+There are no PMON LAN peer, Sheets configuration, SD control, sensor binding or actuator commands in this build. Local SD queue is retained; legacy cloud upload disabled. BMS address 1 SOC is not aggregate bank SOC, inverter watts are provisional, and total solar is reported only when both MPPT readings are fresh. Do not use this build as a live SUP1 power scheduling input.
+
+## 15. Reconciliation backlog (proposed, not implemented)
 
 - Common diagnostics/version reporting (fix stale AWG core label and HMI version).
 - Common Wi-Fi/MQTT staging, save and reboot workflow; retain actual per-device identity and existing authenticated access.
@@ -310,6 +348,6 @@ HMI accepts only diag, ota status, ota check, ota update on its own command topi
 - Common on-demand OTA vocabulary; review legacy HMI automatic options.
 - Common basic SD/status and named-peer configuration vocabulary where supported; do not add hardware capabilities just for symmetry.
 - Topic-organized help and matching reference updates in same firmware commit.
-- PMON command interface deferred until working source and measured power inputs are restored.
+- PMON 0.1.0 has initial Wi-Fi/MQTT/OTA commands (section 14); live LAN power integration, current Sheets ingestion and measurement validation remain pending.
 
 Source references: libraries/SueloCore/src/controllers/BenchAWG.h, AutoAWGPolicy.h, TemperatureOffsets.h; libraries/SueloCore/src/services/AwgMqttPolicy.h, TelemetryJournal.cpp, SdService.cpp; apps/SUP1/SUP1.ino, SupSite.h, SupSchedule.h; apps/HMI1/HMI1.ino; apps/PMON/PMON.ino. This is a source-reviewed operator reference, not a new hardware qualification. Verify device-specific OTA/relay failure details against current diagnostics before unusual maintenance.
