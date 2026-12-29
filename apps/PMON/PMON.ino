@@ -48,6 +48,7 @@ constexpr char DEVICE_ID[]="SUELO-POWER-01";
 constexpr char SITE_ID[]="rancho";
 constexpr char SCRIPT_URL[]="";
 constexpr char API_TOKEN[]="";
+#include <SueloCore.h>
 #include <services/ConnectivityService.h>
 #include <services/AwgMqttService.h>
 #include <services/HttpsTransport.h>
