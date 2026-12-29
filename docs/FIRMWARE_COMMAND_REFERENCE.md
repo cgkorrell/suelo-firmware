@@ -1,17 +1,8 @@
-> **SUP1 0.8.8 / 80801 source candidate:** Existing SD/Sheets journal worker records site measurements every 60 s; configure with `sheets off`, `sheets url URL`, `sheets key KEY`, `sheets save`, `reboot`, `sheets on`, `sync now`, `sync status`. Same URL/key as AWGs after replacing the bound Apps Script with `cloud/Code.gs`, running `setup()` and updating the existing deployment. SUP MQTT uses unverified TLS port 8883 with existing credentials; NTP retained for timestamps/OTA. Missing sensor values are blank, simulated power explicitly marked. Fan PWM is not RPM. Availability loss alone no longer queues a STOP. Explicit demand changes still apply; if an unavailable unit is actually running, failover can temporarily run both until an explicit scheduling decision. Compile/bench/field status separate.
+# SUELO — Firmware operator command reference
 
-> **AWG 0.8.16 / 81601 source candidate:** `sheets save` is independent of ZAFRO and HX state; use `sheets off`, stage URL/key, save and reboot. Manifest checks do not mark AWG production unavailable. Actual installation maintenance, native equipment behavior and SD journal delivery are unchanged. Compile/bench/field status separate.
+Updated December 29, 2026. Current source baseline on main: AWG 0.8.16 / 81601, SUP1 0.8.8 / 80801, HMI1 0.3.5 / 30501. PMON 0.1.0 / 1001 is the separate installed integration candidate (section 14). Source, compilation, actual installed version, field verification and publication are distinct; check device diagnostics.
 
-> **AWG 0.8.15 / 81501 source candidate:** Sheets and AWG MQTT use TLS without server certificate authentication; existing keys/passwords, SD ACK/replay, native commands and authenticated GitHub OTA remain. MQTT no longer waits for NTP. User accepts active-interception risk. Existing MQTT pause/reconnect during HTTPS remains until memory measurements justify simplification. No new commands or configuration; compile/bench/field status separate.
-
-> **SUP1 0.8.7 / 80701 (December 26, 2026; source candidate):** USB and authenticated MQTT share plain-text commands. Publish to `suelo/rancho/sup1/cmd` (QoS 1, retain OFF). Subscribe to `/status` (retained operational summary), `/diag`, `/response` and `/event` under `suelo/rancho/sup1`. Direct `reset awg1` / `reset awg2` require no policy, arming, remote enable or fault clear. One-second relay pulse, live contact readiness, 30-second global cooldown, hardware/OTA protection and lifetime counters remain. Reboot confirmation is diagnostic only. No automatic watchdog resets. Compile and field validation pending.
-
-
-> **AWG 0.8.9 source candidate (December 20, 2026):** The original 0.8.7 instructions remain below for devices not yet updated. On 0.8.9, the full existing USB command text is accepted over authenticated MQTT on `suelo/rancho/{awg1|awg2}/cmd` without a rotating token. Subscribe to `/response` for commands, `/diag` for chunked engineering diagnostics, and `/status` for the human-readable operational report. New commands: `water status` and `water seed MILLILITERS` (manual standby, seeds historical production and transfer for that device). Disconnected-Zafro OTA is permitted; connected equipment checks remain. The implementation is **committed source, not installed or field-verified**. See [AWG_MQTT.md](AWG_MQTT.md).\n\n# SUELO — Firmware operator command reference
-
-Updated December 17, 2026. Source baseline: AWG1/AWG2 0.8.7 (80701), SUP1 0.8.3 (80301), HMI1 0.2.3 (20301), branch feature/awg-common. AWG 80701 compiled and initially bench operated; extended recovery logging validation pending. PMON on this baseline is a scaffold; the separate PMON 0.1.0 / 1001 field integration candidate is documented in section 14.
-
-This is the current interface, not a proposed future interface. Maintain this document with command changes. All commands below are USB serial (115200 baud, newline) unless the MQTT section explicitly permits remote use. Replace uppercase argument placeholders with actual values. Never include real credentials in logs or documentation. A slash between alternatives means choose one; it is not literal syntax. A request accepted or queued is not proof of completion. Use the verification command indicated. NVS means nonvolatile ESP32 configuration.
+USB serial: 115200 baud, newline for AWG/SUP/HMI; PMON 19200 baud and startup setup window. See section 14. AWG ≥0.8.9 and SUP1 ≥0.8.5 use plain-text MQTT commands; no per-command token or appended authentication code. Broker login/ACL, LAN pairing secrets and the Sheets receiver key remain distinct. Replace argument placeholders with actual values. Never expose credentials. A request accepted or queued is not proof of completion.
 
 ## Telemetry terminology and compatibility
 
@@ -23,7 +14,7 @@ See [TELEMETRY_DICTIONARY.csv](TELEMETRY_DICTIONARY.csv), reconciled from the Da
 - SUP schedule limits MIN_C/MIN_RH refer to plenum temperature/RH; SOC1/SOC2 are percent; SOLAR1_W/SOLAR2_W are electrical watts. SIM/NONE provenance must accompany power values. No live SOC or energy efficiency is established.
 - SUP schedule mode -1=off, 0/1/2=fixed count, 3=auto; selected/pending are bitmasks (1 AWG1, 2 AWG2), not counts.
 - Native ZAF power is ON/OFF, not watts. Fan 0/1/2=LOW/MED/HIGH; unknown is -1 in status and blank in journal. Relay reported is not independent physical feedback. SUP contact feedback is a separate reset-relay measurement.
-- AWG journal and v3 wire system codes: 0 MANUAL, 1 OTA_MAINTENANCE, 2 OTA_FAILED, 3 OTA_BOOT_VALIDATION, 4 AUTO_WAIT, 5 AUTO_STARTING, 6 AUTO_RUN, 7 AUTO_DEFROST, 8 AUTO_FAULT, 9 AUTO_STOPPING, 10 AUTO_RECOVER. Sheets receiver maps to labels. OTA codes 0 NOT_CHECKED, 1 CHECKING, 2 CURRENT, 3 UPDATE_AVAILABLE, 4 OLDER, 5 CHECK_FAILED. Time quality 0 UNSYNCED, 1 SYNCED, 2 HOLDOVER; unknown capture time remains blank. Receiver adds boot_id, sequence, received_utc and upload_delay_s. Live receiver update remains pending.
+- AWG journal and v3 wire system codes: 0 MANUAL, 1 OTA_MAINTENANCE, 2 OTA_FAILED, 3 OTA_BOOT_VALIDATION, 4 AUTO_WAIT, 5 AUTO_STARTING, 6 AUTO_RUN, 7 AUTO_DEFROST, 8 AUTO_FAULT, 9 AUTO_STOPPING, 10 AUTO_RECOVER. Sheets receiver maps to labels. OTA codes 0 NOT_CHECKED, 1 CHECKING, 2 CURRENT, 3 UPDATE_AVAILABLE, 4 OLDER, 5 CHECK_FAILED. Time quality 0 UNSYNCED, 1 SYNCED, 2 HOLDOVER; unknown capture time remains blank. Receiver adds boot_id, sequence, received_utc and upload_delay_s. Receiver v4 has been deployed and SUP1 rows observed; verify current uploads individually.
 - Project yield is L/kWh; original proposed water.efficiency key uses Wh/L (reciprocal, 1000 divided by Wh/L). Do not silently change its unit or compute either metric from unmatched mass and power.
 
 ## 1. System diagnostics and logging
@@ -31,9 +22,9 @@ See [TELEMETRY_DICTIONARY.csv](TELEMETRY_DICTIONARY.csv), reconciled from the Da
 | Command | Devices | Purpose / result |
 |---|---|---|
 | `help` | AWG, SUP, HMI | Show implemented command syntax. |
-| `status` | AWG, SUP, HMI | Current operating state; AWG includes sensors, controller, SD, native equipment, network and OTA. SUP/HMI use their diagnostic report. |
+| `status` | AWG, SUP, HMI | Current operating state; AWG includes sensors, controller, SD, native equipment, network and OTA. SUP has a separate operational report; HMI uses its diagnostic report. |
 | `diag` | AWG, SUP, HMI | Detailed diagnostic snapshot; use before and after an operating change. HMI reports display/network/peer state, not direct equipment control. |
-| `version` | AWG, SUP, HMI | AWG/SUP report identity and build. HMI currently prints READ_ONLY; use diag for version. AWG 80701 contains a stale hardcoded CORE=0.10.6 diagnostic label despite library metadata 0.10.7. |
+| `version` | AWG, SUP, HMI | AWG/SUP report identity and build. HMI currently prints READ_ONLY; use diag for version. Current AWG reports CORE=0.10.12 in source; verify installed version. |
 | `memory` | AWG, SUP, HMI | Memory/stack/flash diagnostics as implemented by each device. |
 | `diag on`, `diag off` | AWG | Enable/disable periodic detailed diagnostics (current boot). |
 | `log quiet`, `log normal`, `log debug` | AWG | Change service verbosity in RAM; not a storage enable switch. AWG 81501 removes the temporary certificate probe; normal HTTPS error and memory diagnostics remain. |
@@ -90,9 +81,9 @@ Unexpected native OFF or qualified link/mode/fan anomaly may enter AUTO_RECOVER 
 
 ## 3. AWG operating settings
 
-`auto config` reports current base configuration; `auto limits` reports allowed ranges/defaults and current airflow settings. `auto set KEY VALUE` changes RAM configuration. Requires MANUAL, fresh known status, compressor OFF or inhibited, idle native queue and no OTA maintenance/failure. `auto save` saves base configuration only under same conditions. Drainage and post-run settings are volatile even after save.
+`auto config` reports current base configuration; `auto limits` reports allowed ranges/defaults and current airflow settings. `auto set SETTING VALUE` changes RAM configuration. Requires MANUAL, fresh known status, compressor OFF or inhibited, idle native queue and no OTA maintenance/failure. `auto save` saves base configuration only under same conditions. Drainage and post-run settings are volatile even after save.
 
-| KEY | Range | Default | Meaning |
+| Setting | Range | Default | Meaning |
 |---|---|---|---|
 | frost_c | -20..5 °C | 0 | Frost temperature threshold |
 | frost_s | 10..600 s | 120 | Sustained frost qualification |
@@ -125,12 +116,14 @@ Time values must be integers. Invalid combined base settings are rejected. Do no
 | `tare` (alias `hx tare`) | AWG | Acquire unloaded zero and save calibration zero; requires confirmed standby, no production transition/ownership/maintenance and idle HX. |
 | `cal GRAMS` | AWG | Acquire scale using known positive mass in grams, after tare; same standby conditions. Wait for completion and inspect hx status. |
 | `hx clear` | AWG | Erase saved calibration; standby and idle HX required. Not a routine zero adjustment. |
+| `water status` | AWG | Report cumulative production and transfer accounting. |
+| `water seed MILLILITERS` | AWG | Initialize historical collected and transferred water in manual standby; use only deliberately with known historical volume. |
 
 Calibration sequence: stop → confirm standby via diag → empty weighing container → tare → wait for completion → hx status → add known mass → cal GRAMS → wait for saved result → diag with mass → remove mass and verify near zero. Never tare collected water unintentionally. Calibration is per-device and retained in NVS.
 
 ## 5. Network and time configuration
 
-Current syntax differs by device; do not substitute proposed common commands until implemented.
+Current syntax differs by device. PMON configuration is in section 14; do not substitute proposed common commands until implemented.
 
 | Command | Devices | Description / persistence |
 |---|---|---|
@@ -154,17 +147,19 @@ AWG workflow: stop → wifi ssid/password → wifi save → mqtt configure → r
 
 ## 6. Local authenticated communications
 
+The current AWG, SUP1 and HMI1 parsers still explicitly require IP plus a 64-character hexadecimal pairing secret for each configured link. These are persistent LAN peer configuration values, not per-command tokens. Reuse existing matching secrets; do not append them to start, stop or MQTT commands.
+
 | Command | Devices | Description / conditions |
 |---|---|---|
-| `health peer IP KEY` | AWG | Configure SUP peer for health and start/stop requests. |
-| `lan peer IP KEY` | AWG | Configure HMI peer for read-only telemetry. |
+| `health peer IP LAN_SECRET` | AWG | Configure SUP peer for health and start/stop requests. |
+| `lan peer IP LAN_SECRET` | AWG | Configure HMI peer for read-only telemetry. |
 | `health status`, `lan status` | AWG | Peer configuration and communications status. |
 | `health clear`, `lan clear` | AWG | Remove corresponding peer configuration. |
-| `health awg1 IP KEY`, `health awg2 IP KEY` | SUP | Configure corresponding AWG peer. |
+| `health awg1 IP LAN_SECRET`, `health awg2 IP LAN_SECRET` | SUP | Configure corresponding AWG peer. |
 | `health clear awg1`, `health clear awg2` | SUP | Remove corresponding AWG peer. |
 | `health status` | SUP | Peer freshness, state, boot identity and reboot verification. |
-| `lan peer IP KEY`, `lan clear`, `lan status` | SUP | Configure/remove/report HMI peer, not AWG scheduling peers. |
-| `lan DEVICE IP KEY`, `lan clear DEVICE` | HMI | Configure/remove SUP1, AWG1, AWG2 or PMON peer. HMI does not issue equipment commands. |
+| `lan peer IP LAN_SECRET`, `lan clear`, `lan status` | SUP | Configure/remove/report HMI peer, not AWG scheduling peers. |
+| `lan DEVICE IP LAN_SECRET`, `lan clear DEVICE` | HMI | Configure/remove SUP1, AWG1, AWG2 or reserved PMON peer. PMON 0.1.0 does not supply this LAN telemetry yet. HMI does not issue equipment commands. |
 
 AWG peer writes require confirmed standby, recovery ready, disarmed native interface, no AUTO/maintenance/HX activity; queued writes must report SAVED. SUP health and HMI peer changes require no pulse, conflicting OTA or pending reboot. Match peer keys at both ends; verify actual IPs and freshness. LAN scheduling does not depend on WAN or MQTT.
 
@@ -185,13 +180,13 @@ AWG peer writes require confirmed standby, recovery ready, disarmed native inter
 
 ### `schedule auto` — automatic demand
 
-Prerequisite: schedule limits configured. Current 80301 requires simulated power inputs and fresh plenum temperature/RH for valid automatic demand; PMON live integration is not implemented. Do not use simulation as unattended field energy control.
+Prerequisite: schedule limits configured. Current SUP1 requires simulated power inputs and fresh plenum temperature/RH for valid automatic demand; PMON live integration is not implemented. Do not use simulation as unattended field energy control.
 
 1. Read plenum temperature/RH and power inputs (related: sensors status, schedule sim).
 2. If data invalid or below minimum temperature/RH, SOC1 or SOLAR1, demand zero. If first thresholds met, demand one; if SOC2 and SOLAR2 also met, demand two. Both SOC and solar thresholds must be satisfied; load is reported but not used in demand calculation.
 3. Determine eligible AWGs using fresh health and production state (health status).
 4. Select eligible unit(s), retaining existing eligible selection when possible; use operating hours for new single-unit selection.
-5. Send changed stop requests first, then start requests at least ten seconds apart (equivalent AWG stop/start). A sent request is not continuously asserted; each AWG owns its local safety and compressor timing.
+5. Send explicit changed-demand stop requests and start requests at least ten seconds apart. In 0.8.8, loss of availability alone does not queue a STOP; failover can temporarily run both if an unavailable unit is actually running. Each AWG owns local safety and timing.
 6. Inspect schedule status and individual AWG diag; request sent does not guarantee compressor ON.
 
 Schedule settings and simulation are RAM-only. For independent AWG testing use schedule off; for actual stop requests use schedule 0 and verify each unit.
@@ -200,7 +195,7 @@ Schedule settings and simulation are RAM-only. For independent AWG testing use s
 
 | Command | Devices | Description |
 |---|---|---|
-| `reboot` | AWG | Restart ESP only. Requires safe manual equipment state, no transition/OTA/HX/SD activity and cloud/storage quiescence; rechecks safety before restart. Prefer stop first. |
+| `reboot` | AWG | Restart ESP only. Requires safe native equipment state and no production transition, AUTO ownership, OTA request/maintenance or HX job. Explicit reboot no longer depends on SD or volatile telemetry queue; unsaved RAM telemetry may be lost. Prefer stop first. |
 | `reset` | AWG | Legacy alias of reboot, not a native appliance power cycle. |
 | `reboot` | SUP | Restart SUP ESP with reset outputs inactive; no pulse/pending reboot or OTA block. |
 | `reboot` | HMI | Restart display ESP; unavailable during OTA busy state. |
@@ -210,7 +205,7 @@ Schedule settings and simulation are RAM-only. For independent AWG testing use s
 
 Use `reset awg1` or `reset awg2` directly via SUP USB or authenticated MQTT. Prefer orderly AWG stop first when possible. This pulses EN, not a normal stop/start. Hardware readiness, resting contacts, no conflicting OTA/reboot or pulse, and 30-second cooldown apply. NC feedback faults recover automatically when contacts return to normal; reboot verification and counter storage do not gate resets.
 
-Sequence: validate target and pulse blockers → persist in-flight reset → mark target health verification → energize selected reset output for 1000 ms → release and verify contacts → observe target boot/health. No automatic follow-on reset. Inspect health status, fault status and diag. A reset does not automatically restore AWG production. Do not repeat blindly if contacts or target boot are unconfirmed.
+Sequence: validate target and pulse blockers → persist in-flight reset → mark target health verification → energize selected reset output for 1000 ms → release and verify contacts → observe target boot/health. No automatic follow-on reset. Inspect health status and diag. The old fault status / policy / arm / remote / recovery command family is no longer implemented. A reset does not automatically restore AWG production. Do not repeat blindly if contacts or target boot are unconfirmed.
 
 ## 9. SD logging and synchronization
 
@@ -218,21 +213,21 @@ Sequence: validate target and pulse blockers → persist in-flight reset → mar
 |---|---|---|
 | `sd status` | AWG, SUP | Storage state and counters. AWG includes job timing/mounts/errors; SUP site log status. |
 | `sd on`, `sd off` | AWG | Persist logging preference; idle SD worker required. Enable/disable journal storage and queue mount/unmount job. |
-| `sd on`, `sd off` | SUP | Enable/disable site log in RAM; writes /SUP1.log about once/minute when enabled. |
+| `sd on`, `sd off` | SUP | Enable/disable SUP1 shared journal storage in RAM. Samples every 60 seconds; historical /SUP1.log is retained, not replayed. |
 | `sd info`, `sd mount` | AWG | Queue capacity/mount probe. On-demand filesystem unmounts after job; mount is not permanent. |
 | `sd unmount` | AWG | Queue unmount; does not disable future logging. |
 | `sd files` | AWG | List up to 32 root entries. Not a file download command. |
 | `sd test` | AWG | Write/read/verify temporary 64 KiB pattern, remove on success; preserve failed file. |
 | `sd stress` | AWG | 100 independent test cycles; engineering diagnostic, not routine. |
-| `sync status` | AWG | Journal writes/ACKs, fallback, errors, cursor and storage fault. |
-| `sync now` | AWG | Request journal replay; configured cloud service required. |
-| `sheets status` | AWG | Upload configuration/queue/ACK/failure status. |
-| `sheets url VALUE`, `sheets key VALUE` | AWG | Stage receiver URL and key. |
-| `sheets save` | AWG | Save staged receiver config; Sheets off, no active sync/upload, valid URL/key and NVS; reboot to apply. AWG 81601 does not require connected ZAFRO or idle HX. |
-| `sheets on`, `sheets off` | AWG | Persist automatic upload enable/disable. Off does not stop SD logging; in-flight upload may finish. |
+| `sync status` | AWG, SUP | Journal writes/ACKs, fallback, errors, cursor and storage fault. |
+| `sync now` | AWG, SUP | Request journal replay; configured cloud service required. |
+| `sheets status` | AWG, SUP | Upload configuration/queue/ACK/failure status. |
+| `sheets url VALUE`, `sheets key VALUE` | AWG, SUP | Stage receiver URL and the existing receiver authentication key. |
+| `sheets save` | AWG, SUP | Save staged receiver config; Sheets off, no active sync/upload, valid URL/key and NVS; reboot to apply. AWG 81601 does not require connected ZAFRO or idle HX. |
+| `sheets on`, `sheets off` | AWG, SUP | Enable/disable upload (AWG persistent). Off does not stop SD logging; in-flight upload may finish. |
 | `sheets test` | AWG | Queue test sample when configuration or SD enablement and queue permit; verify status rather than assuming upload success. |
 
-AWG journal sequence: acquire sample → validate identity/record → mount SD on demand → append and verify → unmount → replay batches when configured → advance acknowledged cursor after receiver ACK. Historical segments are retained. No routine format/delete command. Errors -301 device mismatch, -302 filesystem I/O, -303 corrupt journal, -304 full, -305 checkpoint, -306 conflict, -307 invalid telemetry (80701). Prior 80601 used -301 for invalid recovery state; 80701 fixes state 10. Live Sheets receiver must also be updated before accepting recovery records remotely. Do not format cards to fix validation errors.
+AWG journal sequence: acquire sample → validate identity/record → mount SD on demand → append and verify → unmount → replay batches when configured → advance acknowledged cursor after receiver ACK. Historical segments are retained. No routine format/delete command. Errors -301 device mismatch, -302 filesystem I/O, -303 corrupt journal, -304 full, -305 checkpoint, -306 conflict, -307 invalid telemetry (80701). Prior 80601 used -301 for invalid recovery state; 80701 fixes state 10. Receiver v4 deployed; verify actual ACKs. Do not format cards to fix validation errors.
 
 ## 10. Firmware updates (OTA)
 
@@ -289,17 +284,17 @@ Prefer start/stop. Manual actuator commands require AUTO not owning actuators, f
 
 ### Isolated bench provisioning only
 
-`bench reboot`, `bench wifi save`, `bench lan peer IP KEY`, `bench health peer IP KEY`, `bench lan clear`, `bench health clear`: explicit exceptions for physically disconnected ZAFRO, SUP recovery disabled, no native status seen this boot, recovery WAIT_STATUS, disarmed/idle/unmuted native interface and no AUTO/OTA/HX activity. Do not use merely because communication failed on connected equipment.
+`bench reboot`, `bench wifi save`, `bench lan peer IP LAN_SECRET`, `bench health peer IP LAN_SECRET`, `bench lan clear`, `bench health clear`: explicit exceptions for physically disconnected ZAFRO, SUP recovery disabled, no native status seen this boot, recovery WAIT_STATUS, disarmed/idle/unmuted native interface and no AUTO/OTA/HX activity. Do not use merely because communication failed on connected equipment.
 
 ## 13. Remote commands (MQTTX)
 
 Publish to suelo/rancho/DEVICE/cmd (lowercase device), QoS 1, retain OFF. Read status, diag, availability and event topics as authorized. Never send credentials in command topics. Local LAN and USB remain independent.
 
-AWG read-only exact commands: status, diag, version, memory, zaf status, auto status, ota status. Token-required commands: zaf arm, zaf power on, zaf power off, auto on, auto off, stop, ota check, ota update, start, reboot, reset. Append one space and current 32-character lowercase hexadecimal token. Single use, 120 s lifetime; stale/session-invalid requests rejected. All local guards still apply. For example start TOKEN. No remote calibration, arbitrary native fan/mode or credential configuration.
+AWG 0.8.9 and later: authenticated MQTT dispatches the same plain-text command line as USB, with existing equipment-state and OTA guards. Examples: `diag`, `start`, `stop`, `auto status`, `water status`, `ota check`, `ota update`, `reboot`. No rotating token, no suffix. Use local USB for credential provisioning and bench-only procedures; do not send secrets in command topics. A command reaching the dispatcher does not establish physical success.
 
-SUP 0.8.7: all USB commands are available through authenticated MQTT with identical plain-text syntax. Examples: `fan duty 50`, `schedule 1`, `schedule sim 65 500 150` (explicit simulation), `reset awg2`, `ota update`, `ota acknowledge`. Use `status`, `diag`, and `help`; never retain commands.
+SUP1 0.8.8: all USB commands are available through authenticated MQTT with identical plain-text syntax. Examples: `fan duty 50`, `schedule 1`, `schedule sim 65 500 150` (explicit simulation), `reset awg2`, `ota update`, `ota acknowledge`. Use `status`, `diag`, and `help`; never retain commands.
 
-HMI accepts only diag, ota status, ota check, ota update on its own command topic. No equipment commands.
+HMI accepts only diag, ota status, ota check, ota update on its own command topic. No equipment commands. PMON remote commands are listed in section 14.
 
 ## 14. PMON 0.1.0 / 1001 (field integration branch)
 
