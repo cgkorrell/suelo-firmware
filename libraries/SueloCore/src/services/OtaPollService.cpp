@@ -18,7 +18,7 @@ bool OtaPollService::begin(const char* device,const char* version,uint32_t build
   onlineFn=connected;clockFn=clockSynced;return start(device,version,build);
 }
 bool OtaPollService::start(const char* device,const char* version,uint32_t build){
-  if(!device||!version||!build||(strcmp(device,"AWG1")&&strcmp(device,"AWG2")&&strcmp(device,"SUP1")&&strcmp(device,"HMI1")))return false;
+  if(!device||!version||!build||(strcmp(device,"AWG1")&&strcmp(device,"AWG2")&&strcmp(device,"SUP1")&&strcmp(device,"HMI1")&&strcmp(device,"PMON")))return false;
   currentVersion=version;currentBuild=build;strcpy(id,device);const auto* p=esp_ota_get_next_update_partition(nullptr);slot=p?p->size:0;if(!slot)return false;
   snprintf(url,sizeof url,"%s%s/manifest.txt",OTAConfig::BASE_URL,id);
   snapshots=xQueueCreate(1,sizeof(Snapshot));if(!snapshots)return false;Snapshot s{};xQueueOverwrite(snapshots,&s);

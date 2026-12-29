@@ -107,7 +107,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(rp.identity('AWG1'),rp.identity('AWG2'))
 
     def test_pmon_unversioned(self):
-        self.assertEqual(rp.identity('PMON'),(None,None))
+        self.assertEqual(rp.IDENTITIES['PMON'],'apps/PMON/PmonVersion.h')
+        self.assertEqual(rp.identity('PMON'),('0.1.0',1001))
     def test_invalid_version(self):
         for v in ['0.06.0','v0.6.0','0.6','0.6.0-rc1']:
             with self.assertRaises(ValueError):rp.semver(v)

@@ -149,7 +149,6 @@ jobs:
           cat build/${{ matrix.app }}/size-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prepare OTA publication files
-        if: matrix.app != 'PMON'
         run: python3 tools/make_ota_manifest.py ${{ matrix.app }} build/${{ matrix.app }}
 
       - name: Record build provenance

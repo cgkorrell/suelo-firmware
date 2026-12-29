@@ -177,7 +177,8 @@ public:
     snprintf(id,sizeof id,"%s",device);snprintf(version,sizeof version,"%s",ver);build=b;net=&network;
     namespaceFor(ns,sizeof ns,device);
     if(!load()){memset(&cfg,0,sizeof cfg);return true;} // unconfigured: no worker or TLS connection
-    const char* lower=!strcmp(device,"AWG1")?"awg1":"awg2";
+    const char* lower=!strcmp(device,"AWG1")?"awg1":!strcmp(device,"AWG2")?"awg2":!strcmp(device,"PMON")?"pmon":nullptr;
+    if(!lower)return false;
     snprintf(clientId,sizeof clientId,"suelo-rancho-%s",lower);
     snprintf(cmdTopic,sizeof cmdTopic,"suelo/rancho/%s/cmd",lower);
     snprintf(statusTopic,sizeof statusTopic,"suelo/rancho/%s/status",lower);
