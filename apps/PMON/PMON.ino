@@ -879,8 +879,55 @@ bool copyBatterySnapshot(ep48100::Telemetry &copy) {
   return true;
 }
 
+// Copy both peers and discovery state atomically. SD schema 3 continues to
+// serialize address 1 only; no changes to old queue/ACK semantics.
+struct BatteryPair {
+  ep48100::Telemetry first, second;
+  uint8_t peer=2;
+  bool scanning=false;
+  uint16_t found=0, checked=0;
+};
+bool copyBatteryPair(BatteryPair& p) {
+  if(!batteryPollReady || !batteryMutex)return false;
+  if(xSemaphoreTake(batteryMutex,pdMS_TO_TICKS(100))!=pdTRUE)return false;
+  p.peer=battery.peer(); p.first=battery.telemetry(); p.second=battery.telemetry(p.peer);
+  p.scanning=battery.scanning(); p.found=battery.scanFound(); p.checked=battery.scanChecked();
+  xSemaphoreGive(batteryMutex); return true;
+}
+static bool requestBmsScan() {
+  if(!batteryPollReady || !batteryMutex)return false;
+  if(xSemaphoreTake(batteryMutex,pdMS_TO_TICKS(100))!=pdTRUE)return false;
+  bool ok=battery.requestScan(); xSemaphoreGive(batteryMutex);return ok;
+}
+static bool setBmsPeer(uint8_t address) {
+  if(!batteryPollReady || !batteryMutex)return false;
+  if(xSemaphoreTake(batteryMutex,pdMS_TO_TICKS(100))!=pdTRUE)return false;
+  bool ok=battery.setPeer(address);xSemaphoreGive(batteryMutex);return ok;
+}
+static bool bmsUsable(const ep48100::Telemetry& t,uint32_t now) {
+  return t.linkState(now)==ep48100::LinkState::Online &&
+    t.analog.cellCount==16 && t.analog.fullCentiAh>0 &&
+    t.analog.remainingCentiAh<=t.analog.fullCentiAh;
+}
+static void formatBmsPair(char* out,size_t cap,const BatteryPair& p,uint32_t now) {
+  char one[24]="N/A",two[24]="N/A",bank[100]="UNAVAILABLE (need two fresh valid peers)";
+  if(p.first.analogFresh(now)&&p.first.analog.fullCentiAh)snprintf(one,sizeof one,"%.2f",p.first.analog.socPct());
+  if(p.second.analogFresh(now)&&p.second.analog.fullCentiAh)snprintf(two,sizeof two,"%.2f",p.second.analog.socPct());
+  if(bmsUsable(p.first,now)&&bmsUsable(p.second,now)) {
+    const auto& a=p.first.analog;const auto& b=p.second.analog;
+    const float remain=a.remainingAh()+b.remainingAh(), full=a.fullAh()+b.fullAh();
+    snprintf(bank,sizeof bank,"SOC=%.2f%% I=%+.2fA P=%+.1fW Ah=%.2f/%.2f (candidate)",100.0f*remain/full,a.currentA()+b.currentA(),a.powerW()+b.powerW(),remain,full);
+  }
+  char found[64]="";size_t used=0;
+  for(uint8_t a=1;a<=15;++a)if(p.found&(1u<<a)) {
+    int n=snprintf(found+used,sizeof found-used,"%s%u",used?",":"",unsigned(a));
+    if(n>0 && size_t(n)<sizeof found-used)used+=size_t(n);
+  }
+  snprintf(out,cap,"BMS scan=%s checked=0x%04X responding=%s\nBMS addr=1 %s SOC=%s errors=%lu | addr=%u %s SOC=%s errors=%lu\nBMS BANK %s",p.scanning?"RUNNING":"DONE",unsigned(p.checked),used?found:"none",ep48100::linkText(p.first.linkState(now)),one,(unsigned long)p.first.errors,unsigned(p.peer),ep48100::linkText(p.second.linkState(now)),two,(unsigned long)p.second.errors,bank);
+}
 // USB console reporter, separate from the version-3 SD/cloud battery record.
-void printBatteryStatus(const ep48100::Telemetry &t, uint32_t now) {
+void printBatteryStatus(const ep48100::Telemetry &t, uint32_t now, uint8_t address=1) {
+  Serial.printf("BMS ADDRESS %u\n",unsigned(address));
   const bool af=t.analogFresh(now);
   const bool sf=t.statusFresh(now);
   const char *link=ep48100::linkText(t.linkState(now));
@@ -968,7 +1015,10 @@ static void servicePmonNetwork(uint32_t now){
   if(mqtt.take(req,otaInstalling)){
     const char* s=req.command; bool accepted=true;
     if(!strcmp(s,"status")||!strcmp(s,"diag")){char report[380];makePmonStatus(report,sizeof report);pmonReply(report,!strcmp(s,"diag"));}
-    else if(!strcmp(s,"help"))pmonReply("status | diag | version | wifi status | ota status | ota check | ota update | reboot; credentials via USB boot setup");
+    else if(!strcmp(s,"bms status")){BatteryPair p;char report[480];if(copyBatteryPair(p)){formatBmsPair(report,sizeof report,p,now);pmonReply(report);}else{pmonReply("BMS unavailable");accepted=false;}}
+    else if(!strcmp(s,"bms scan")){accepted=requestBmsScan();pmonReply(accepted?"BMS read-only scan started (1..15); use bms status":"BMS scan busy or unavailable");}
+    else if(!strncmp(s,"bms peer ",9)){char* end=nullptr;long a=strtol(s+9,&end,10);accepted=end!=s+9&&*end=='\0'&&a>=2&&a<=15&&setBmsPeer(uint8_t(a));pmonReply(accepted?"BMS peer selected until reboot; verify physical identity":"BMS peer rejected; use 2..15");}
+    else if(!strcmp(s,"help"))pmonReply("status | diag | version | wifi status | bms scan | bms status | bms peer N | ota status | ota check | ota update | reboot; credentials via USB boot setup");
     else if(!strcmp(s,"version")){char b[100];snprintf(b,sizeof b,"DEVICE=PMON VERSION=%s BUILD=%lu",VERSION,(unsigned long)BUILD);pmonReply(b);}
     else if(!strcmp(s,"wifi status")){char b[100];snprintf(b,sizeof b,"WIFI connected=%d IP=%s",int(net.connected()),net.connected()?WiFi.localIP().toString().c_str():"UNAVAILABLE");pmonReply(b);}
     else if(!strcmp(s,"ota status"))pmonOtaStatus();
@@ -1043,7 +1093,7 @@ void setup() {
     BaseType_t bmsTask = xTaskCreatePinnedToCore(
       batteryReaderTask, "EP48100", 8192, nullptr, 2, nullptr, 1);
     batteryPollReady = (bmsTask == pdPASS);
-    Serial.printf("BMS UART2: %s | RX=%d TX=%d | 9600 8N1 | address 1\n",
+    Serial.printf("BMS UART2: %s | RX=%d TX=%d | 9600 8N1 | peers 1,2 | read-only scan 1..15 at boot\n",
       batteryPollReady ? "POLLING" : "TASK FAILED", PIN_BMS_RX, PIN_BMS_TX);
     if (!batteryPollReady) batteryUart.end();
   }
@@ -1108,9 +1158,13 @@ void loop() {
       printStatus("SW", sw);
     }
     SueloZetawale::report();
-    ep48100::Telemetry t;
-    if (copyBatterySnapshot(t)) printBatteryStatus(t, millis());
-    else Serial.println("BMS: UNAVAILABLE (poll task not running or snapshot lock timeout)");
+    BatteryPair p;
+    if(copyBatteryPair(p)) {
+      const uint32_t nowBms=millis();
+      char report[480]; formatBmsPair(report,sizeof report,p,nowBms); Serial.println(report);
+      printBatteryStatus(p.first,nowBms,1);
+      printBatteryStatus(p.second,nowBms,p.peer);
+    } else Serial.println("BMS: UNAVAILABLE (poll task not running or snapshot lock timeout)");
     Serial.printf("Victron SW: hardware UART0 RX GPIO%d | USB diagnostics @ %lu baud "
                   "| software-UART overflow counter N/A\n",
       PIN_VIC_SW_RX, (unsigned long)VE_DIRECT_BAUD);

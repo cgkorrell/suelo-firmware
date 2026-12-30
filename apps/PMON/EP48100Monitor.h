@@ -1,7 +1,7 @@
 #pragma once
 /* ExpertPower EP48100 read-only, nonblocking ESP32 RS485 monitor.
    PACE v25: analog CID2=0x42; status CID2=0x44.
-   Single-thread owner only; call update() frequently. */
+   Single-thread owner only; call update() frequently. Read-only addresses 1..15; 0 excluded. */
 #include <Arduino.h>
 #include "EP48100Pace.h"
 namespace ep48100 {
@@ -55,17 +55,19 @@ struct Telemetry {
 };
 class Monitor {
  public:
-  explicit Monitor(HardwareSerial& port, uint8_t address=1):port_(port),address_(address){}
+  explicit Monitor(HardwareSerial& port, uint8_t address=1):port_(port),primary_(address){}
   void begin(uint32_t baud=9600,int rx=16,int tx=17) {
     port_.begin(baud,SERIAL_8N1,rx,tx);
     const uint32_t now=millis();
-    nextAnalogMs_=now; nextStatusMs_=now+1000;
+    for (uint8_t a=1;a<=15;++a) { schedule_[a].nextAnalog=now; schedule_[a].nextStatus=now+1000; }
     started_=true;
+    requestScan();
   }
   void update() {
     if (!started_) return;
     const uint32_t now=millis();
     if (busy_) {
+      Telemetry& data_=dataByAddress_[address_];
       // Limit per-call processing to avoid starvation from a noisy UART.
       size_t budget=MAX_ASCII_FRAME;
       while (budget-- && port_.available()) {
@@ -105,6 +107,7 @@ class Monitor {
           data_.consecutiveErrors=0;
           data_.lastSuccessfulReadMs=millis();
           data_.lastError=Error::OK;data_.lastTimedOut=false;
+          finishScan(true);
           busy_=false;inFrame_=false;n_=0;
           return;
         }
@@ -112,20 +115,43 @@ class Monitor {
       if ((uint32_t)(millis()-transactionMs_)>=timeoutMs_) fail(Error::LENGTH,true);
       return;
     }
-    // Prioritize event-triggered status query over regular analog polling.
-    if (urgentStatus_ && (int32_t)(now-urgentStatusDueMs_)>=0) {
-      urgentStatus_=false;
-      nextStatusMs_=now+statusPeriodMs_;
-      send(0x44);
-    } else if ((int32_t)(now-nextAnalogMs_)>=0) {
-      nextAnalogMs_=now+analogPeriodMs_;
-      send(0x42);
-    } else if ((int32_t)(now-nextStatusMs_)>=0) {
-      nextStatusMs_=now+statusPeriodMs_;
-      send(0x44);
+    // One UART, one outstanding transaction. Alternate regular peers fairly;
+    // address discovery uses idle slots, so it cannot block the primary poll.
+    for (uint8_t i=0;i<2;++i) {
+      const uint8_t a=((roundRobin_+i)&1)?peer_:primary_;
+      auto& p=schedule_[a];
+      uint8_t cid=0;
+      if (p.urgent && (int32_t)(now-p.urgentDue)>=0) {
+        p.urgent=false; p.nextStatus=now+statusPeriodMs_; cid=0x44;
+      } else if ((int32_t)(now-p.nextAnalog)>=0) {
+        p.nextAnalog=now+analogPeriodMs_; cid=0x42;
+      } else if ((int32_t)(now-p.nextStatus)>=0) {
+        p.nextStatus=now+statusPeriodMs_; cid=0x44;
+      }
+      if(cid) { roundRobin_=((roundRobin_+i+1)&1); address_=a; send(cid); return; }
     }
+    if(scanActive_) { address_=scanNext_; scanTransaction_=true; send(0x42); }
   }
-  const Telemetry& telemetry() const {return data_;}
+  const Telemetry& telemetry() const {return dataByAddress_[primary_];}
+  const Telemetry& telemetry(uint8_t a) const {return dataByAddress_[a<=15?a:primary_];}
+  uint8_t peer() const {return peer_;}
+  bool setPeer(uint8_t a) {
+    if(a<1 || a>15 || a==primary_)return false;
+    if(a!=peer_) {
+      peer_=a; dataByAddress_[a]=Telemetry{};
+      schedule_[a]=Schedule{}; schedule_[a].nextAnalog=millis();
+      schedule_[a].nextStatus=millis()+1000;
+    }
+    return true;
+  }
+  bool requestScan() {
+    if(scanActive_)return false;
+    scanActive_=true; scanNext_=1; scanFound_=0; scanChecked_=0;
+    return true;
+  }
+  bool scanning() const {return scanActive_;}
+  uint16_t scanFound() const {return scanFound_;}
+  uint16_t scanChecked() const {return scanChecked_;}
   bool takeNewAnalog(){bool v=newAnalog_;newAnalog_=false;return v;}
   bool takeNewStatus(){bool v=newStatus_;newStatus_=false;return v;}
   void setPeriods(uint32_t analogMs,uint32_t statusMs) {
@@ -134,11 +160,22 @@ class Monitor {
   }
   void setTimeout(uint32_t ms){if(ms>=100)timeoutMs_=ms;}
  private:
+  struct Schedule {
+    uint32_t nextAnalog=0,nextStatus=0,urgentDue=0,lastUrgent=0;
+    bool urgent=false,everUrgent=false;
+  };
   void requestStatusSoon(uint32_t now) {
-    // At most one expedited status request per 2 seconds.
-    if (everUrgent_ && (uint32_t)(now-lastUrgentMs_)<2000) return;
-    lastUrgentMs_=now;everUrgent_=true;
-    urgentStatus_=true;urgentStatusDueMs_=now;
+    auto& p=schedule_[address_];
+    if(p.everUrgent && (uint32_t)(now-p.lastUrgent)<2000)return;
+    p.lastUrgent=now;p.everUrgent=true;p.urgent=true;p.urgentDue=now;
+  }
+  void finishScan(bool valid) {
+    if(!scanTransaction_)return;
+    const uint16_t bit=uint16_t(1u<<address_);
+    scanChecked_|=bit;
+    if(valid)scanFound_|=bit;
+    scanTransaction_=false;
+    if(++scanNext_>15)scanActive_=false;
   }
   void send(uint8_t cid2) {
     char cmd[21];
@@ -149,22 +186,25 @@ class Monitor {
     inFrame_=false;n_=0;busy_=true;
   }
   void fail(Error e,bool timeout) {
+    Telemetry& data_=dataByAddress_[address_];
     ++data_.errors;++data_.consecutiveErrors;
     data_.lastError=e;data_.lastTimedOut=timeout;
+    finishScan(false);
     busy_=false;inFrame_=false;n_=0;
   }
   HardwareSerial& port_;
-  uint8_t address_;
-  Telemetry data_;
-  uint32_t nextAnalogMs_=0,nextStatusMs_=0;
+  uint8_t primary_=1,peer_=2,address_=1,roundRobin_=0;
+  Telemetry dataByAddress_[16];
+  Schedule schedule_[16];
+  uint8_t scanNext_=1;
+  uint16_t scanFound_=0,scanChecked_=0;
+  bool scanActive_=false,scanTransaction_=false;
   uint32_t transactionMs_=0,timeoutMs_=1750;
   uint32_t analogPeriodMs_=5000,statusPeriodMs_=15000;
-  uint32_t urgentStatusDueMs_=0,lastUrgentMs_=0;
   char rx_[MAX_ASCII_FRAME]={};
   size_t n_=0;
   uint8_t currentCid2_=0;
   bool started_=false,busy_=false,inFrame_=false;
-  bool urgentStatus_=false,everUrgent_=false;
   bool newAnalog_=false,newStatus_=false;
 };
 } // namespace ep48100
