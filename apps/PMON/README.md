@@ -1,6 +1,6 @@
 # PMON — field integration candidate
 
-Installed field baseline: 0.1.1 / 10101. Coordinated source candidate: PMON 0.1.2 / 10201, SUP1 0.8.9 / 80901, receiver v5, SueloCore 0.10.14. Compilation, bench/field validation and publication are separate; see GitHub Actions and the [operator command reference](../../docs/FIRMWARE_COMMAND_REFERENCE.md#14-pmon-field-integration-installed-011--10101-candidate-012--10201).
+Installed field candidate: 0.1.2 / 10201 (USB, Dec 30; not qualified). Corrective source candidate: PMON 0.1.3 / 10301, SUP1 0.8.9 / 80901, receiver v5, SueloCore 0.10.14. Compilation, bench/field validation and publication are separate; see GitHub Actions and the [operator command reference](../../docs/FIRMWARE_COMMAND_REFERENCE.md#14-pmon-field-integration).
 
 No wiring or acquisition-driver changes. UART0 uses GPIO3 RX and GPIO1 TX during the eight-second boot setup window at 19200 baud, then switches RX to GPIO27 for SW Victron. Use existing NVS Wi-Fi and dedicated PMON MQTT account. No secrets are embedded.
 
@@ -10,4 +10,4 @@ The old SD queue/checkpoints are preserved, but the retired legacy uploader is n
 
 No OTA release has been approved or published. Candidate binary must fit the installed min_spiffs layout and pass existing integrity/provenance checks. First PMON OTA requires recovery access and explicit approval. Do not erase NVS or SD.
 
-Field status Dec 30: SW Victron, isolated BMS1, local Wi-Fi, MQTT and SD reporting verified on 10101. SE wiring, battery 2 addressing, inverter calibration and first OTA remain outstanding.
+Field status Dec 30: 10201 confirmed running from app0, both Victrons and inverter online, MQTT initially responsive then disconnected; SD mount failed -20 with internal heap 3104 B and largest block 1268 B. BMS1 online with raw SOC 103.70% (rejected for live SOC), BMS2 offline. Receiver v5 installed; PowerMonitor headers verified; existing SUP1 uploads healthy. 10301 combines the two UART acquisition tasks on core 1 and defers OTA poll/install workers until explicit request, saving 24 KiB of normal-operation task stacks; no shared library or wiring changes. OTA workers remain allocated until reboot after a request; do not test OTA during logging qualification. Verify SD mount, journal and stable MQTT before enabling cloud or updating SUP1. USB-only private candidate; no OTA publication.

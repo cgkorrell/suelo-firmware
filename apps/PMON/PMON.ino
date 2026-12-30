@@ -51,6 +51,8 @@ static uint32_t lastFieldSample=0;
 static suelo::OtaPollService otaPoll;
 static suelo::OtaInstaller otaInstaller;
 static bool networkReady=false, otaReady=false, otaCheckPending=false, otaInstallRequested=false, otaInstalling=false;
+static bool otaPollStarted=false, otaInstallerStarted=false;
+static TaskHandle_t acquisitionTask=nullptr;
 static uint32_t otaRequestAt=0, lastMqttSnapshot=0;
 
 
@@ -223,14 +225,24 @@ void drainPort(Stream &port, VictronParser &parser) {
   }
 }
 
-// Background task keeps reading serial even when HTTPS requests take seconds.
-void victronReaderTask(void *parameter) {
+// Both UART readers are bounded, nonblocking state machines. Share one stack
+// on core 1; retain independent mutexes and the 2 ms / 10 ms polling cadence.
+// HTTPS and MQTT remain outside acquisition.
+void acquisitionReaderTask(void *parameter) {
   (void)parameter;
+  uint32_t lastBms=0;
   for (;;) {
-    if (xSemaphoreTake(dataMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    if (xSemaphoreTake(dataMutex, 0) == pdTRUE) {
       drainPort(SerialVictronSE, controllerSE);
-      drainPort(Serial, controllerSW); // GPIO27 UART0 RX, while GPIO1 UART0 TX prints diagnostics
+      drainPort(Serial, controllerSW);
       xSemaphoreGive(dataMutex);
+    }
+    uint32_t now=millis();
+    if (batteryPollReady && uint32_t(now-lastBms)>=10 &&
+        xSemaphoreTake(batteryMutex, 0)==pdTRUE) {
+      lastBms=now;
+      battery.update();
+      xSemaphoreGive(batteryMutex);
     }
     vTaskDelay(pdMS_TO_TICKS(2));
   }
@@ -256,20 +268,8 @@ void printStatus(const char *name, const VictronData &d) {
 }
 
 // -------------------- EXPERTPOWER BMS POLL TASK + SNAPSHOTS --------------------
-// The user-validated Monitor implementation owns UART2 (GPIO16/17) in ONE
-// FreeRTOS task. The main loop can block on Google HTTPS for seconds, so
-// calling battery.update() only from loop() would miss many 9600-baud replies.
-// Keep the battery single-owner; main thread reads a protected POD snapshot.
-void batteryReaderTask(void *parameter) {
-  (void)parameter;
-  for (;;) {
-    if (xSemaphoreTake(batteryMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-      battery.update();
-      xSemaphoreGive(batteryMutex);
-    }
-    vTaskDelay(pdMS_TO_TICKS(10));
-  }
-}
+// The acquisition task is the sole UART2 polling owner. Keep protected snapshots
+// and read-only peer selection; no change to the battery protocol.
 
 // Copy both read-only BMS peers and discovery state atomically.
 struct BatteryPair {
@@ -409,7 +409,7 @@ static void fieldDiag() {
   auto stats=SueloZetawale::latestStats();
   out.printf("INVERTER online=%d dc_v=%.2f ac_v=%u ac_w=%.1f calibration=PROVISIONAL age_ms=%lu good=%lu bad=%lu SD_ready=%d cloud_ready=%d OTA_ready=%d\n",p.inv.available&&p.inv.fresh,p.inv.fresh?p.inv.dcVolts:NAN,p.inv.fresh?unsigned(p.inv.acVolts):0,v[21],(unsigned long)p.inv.ageMs,(unsigned long)stats.goodFrames,(unsigned long)stats.badFrames,sdReady,cloudReady,otaReady);
   const auto* running=esp_ota_get_running_partition();const auto* next=esp_ota_get_next_update_partition(nullptr);
-  out.printf("OTA running=%s next=%s slot=%lu state=%u candidate=%lu largest_internal=%lu\n",running?running->label:"N/A",next?next->label:"N/A",next?(unsigned long)next->size:0UL,unsigned(otaPoll.stateCode()),(unsigned long)otaPoll.candidateBuild(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+  out.printf("OTA running=%s next=%s slot=%lu state=%u candidate=%lu largest_internal=%lu internal_free=%lu rx_stack_free=%lu cloud_stack_free=%lu poll_worker=%d install_worker=%d sd_ok=%d\n",running?running->label:"N/A",next?next->label:"N/A",next?(unsigned long)next->size:0UL,unsigned(otaPoll.stateCode()),(unsigned long)otaPoll.candidateBuild(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)(acquisitionTask?uxTaskGetStackHighWaterMark(acquisitionTask):0),(unsigned long)cloud.stackFree(),otaPollStarted,otaInstallerStarted,fieldSd.healthy());
 }
 static bool fieldCommand(const char* s) {
   PmonReplyPrint out;
@@ -443,7 +443,7 @@ static void makePmonStatus(char* out,size_t cap) {
   if(isfinite(v[10]))snprintf(one,sizeof one,"%.2f",v[10]);
   if(isfinite(v[18]))snprintf(bank,sizeof bank,"%.2f",v[18]);
   if(isfinite(v[21]))snprintf(load,sizeof load,"%.1f",v[21]);
-  snprintf(out,cap,"DEVICE=PMON VERSION=%s BUILD=%lu\nSE pv_w=%s SW pv_w=%s\nsolar_w=%s known_solar_w=%s complete=%d\nBMS1 soc_pct=%s bank_soc_pct=%s\ninverter_ac_w=%s (provisional)\nSD ready=%d IP=%s OTA ready=%d",VERSION,(unsigned long)BUILD,a,b,total,known,p.lan.solarComplete,one,bank,load,int(sdReady),net.connected()?WiFi.localIP().toString().c_str():"UNAVAILABLE",int(otaReady));
+  snprintf(out,cap,"DEVICE=PMON VERSION=%s BUILD=%lu\nSE pv_w=%s SW pv_w=%s\nsolar_w=%s known_solar_w=%s complete=%d\nBMS1 soc_pct=%s bank_soc_pct=%s\ninverter_ac_w=%s (provisional)\nSD ready=%d ok=%d IP=%s OTA ready=%d",VERSION,(unsigned long)BUILD,a,b,total,known,p.lan.solarComplete,one,bank,load,int(sdReady),int(fieldSd.healthy()),net.connected()?WiFi.localIP().toString().c_str():"UNAVAILABLE",int(otaReady));
 }
 static void pmonReply(const char* s,bool diag=false) {Serial.println(s);mqtt.reply(s,diag);}
 static void pmonOtaStatus(){
@@ -466,6 +466,7 @@ static void servicePmonNetwork(uint32_t now){
     else if(!strcmp(s,"ota status"))pmonOtaStatus();
     else if(!strcmp(s,"ota check")||!strcmp(s,"ota update")){
       if(!otaReady||!net.connected()||!net.clockSynced()||otaCheckPending||otaPoll.oncePending()) {pmonReply("OTA rejected: check network/time/partition or pending request");accepted=false;}
+      else if(!otaPollStarted && !(otaPollStarted=otaPoll.begin("PMON",net,VERSION,BUILD))){pmonReply("OTA poll worker allocation failed");accepted=false;}
       else if(otaPoll.requestOnce()){otaCheckPending=true;otaInstallRequested=!strcmp(s,"ota update");otaRequestAt=now;pmonReply("OTA check requested");}
       else {pmonReply("OTA request rejected");accepted=false;}
     } else if(!strcmp(s,"reboot")&&!otaCheckPending&&!otaInstalling){pmonReply("REBOOT accepted; SD journal retained");Serial.flush();ESP.restart();}
@@ -478,6 +479,7 @@ static void servicePmonNetwork(uint32_t now){
       otaCheckPending=false;suelo::OtaManifest m{};
       if(!otaPoll.newer(m)){pmonReply("OTA no newer validated manifest");pmonOtaStatus();}
       else if(!otaInstallRequested){pmonOtaStatus();}
+      else if(!otaInstallerStarted && !(otaInstallerStarted=otaInstaller.begin())){pmonReply("OTA installer worker allocation failed; running image retained");}
       else {if(cloudReady)cloud.disable();otaInstaller.clear();otaInstaller.permit(true);if(otaInstaller.start(m,BUILD)){otaInstalling=true;pmonReply("OTA download requested");}else{otaInstaller.permit(false);pmonReply("OTA installer rejected");if(cloudReady&&cloudWanted)cloud.enable();}}
     }
   }
@@ -517,15 +519,6 @@ void setup() {
   // No transmit() calls are made on this SE UART; keep GPIO25 disconnected.
   SerialVictronSE.begin(VE_DIRECT_BAUD, SERIAL_8N1,
     PIN_VIC_SE_RX, PIN_VIC_SE_TX_UNUSED, false);
-  // UART0 RX was already initialized on GPIO27, using its hardware FIFO.
-  // The existing 2 ms background reader drains both hardware UARTs.
-  BaseType_t taskResult = xTaskCreatePinnedToCore(
-    victronReaderTask, "VictronRX", 8192, nullptr, 2, nullptr, 1);
-  if (taskResult != pdPASS) {
-    Serial.println("FATAL: UART reader task allocation failed");
-    return;
-  }
-
   batteryMutex = xSemaphoreCreateMutex();
   if (!batteryMutex) {
     Serial.println("ERROR: BMS mutex allocation failed (BMS disabled; Victrons continue)");
@@ -533,13 +526,16 @@ void setup() {
     battery.setPeriods(5000, 15000);
     battery.begin(9600, PIN_BMS_RX, PIN_BMS_TX); // Hardware UART2, 8N1
     Preferences p;if(p.begin("pmonfield",true)){uint8_t a=p.getUChar("bms_peer",2);if(a>=2&&a<=15)battery.setPeer(a);p.end();}
-    BaseType_t bmsTask = xTaskCreatePinnedToCore(
-      batteryReaderTask, "EP48100", 8192, nullptr, 2, nullptr, 1);
-    batteryPollReady = (bmsTask == pdPASS);
-    Serial.printf("BMS UART2: %s | RX=%d TX=%d | 9600 8N1 | peers 1,2 | read-only scan 1..15 at boot\n",
-      batteryPollReady ? "POLLING" : "TASK FAILED", PIN_BMS_RX, PIN_BMS_TX);
-    if (!batteryPollReady) batteryUart.end();
+    batteryPollReady=true;
   }
+  if (xTaskCreatePinnedToCore(acquisitionReaderTask,"PMON-RX",8192,nullptr,2,&acquisitionTask,1)!=pdPASS) {
+    batteryPollReady=false;
+    if(batteryMutex)batteryUart.end();
+    Serial.println("FATAL: acquisition task allocation failed");
+    return;
+  }
+  Serial.printf("BMS UART2: %s | RX=%d TX=%d | 9600 8N1 | peers 1,2 | read-only scan 1..15 at boot\n",
+      batteryPollReady ? "POLLING" : "DISABLED", PIN_BMS_RX, PIN_BMS_TX);
 
   // Retire the old uploader/queue path; never erase legacy /queue.log or checkpoints.
   // One filesystem owner: shared SD worker only.
@@ -551,7 +547,9 @@ void setup() {
   cloudReady=transportReady&&cloud.begin("PMON",net,fieldSd,sdReady,VERSION,BUILD);
   if(cloudReady){cloud.setStorageEnabled(sdReady);Preferences p;if(p.begin("pmonfield",true)){cloudWanted=p.getBool("sheets_on",false);p.end();}if(cloudWanted)cloud.enable();}
   otaPoll.enable(false);
-  otaReady=networkReady && transportReady && otaPoll.begin("PMON",net,VERSION,BUILD) && otaInstaller.begin();
+  // Keep both 8 KiB OTA stacks out of normal logging operation.
+  // Explicit remote commands allocate them only when needed.
+  otaReady=networkReady && transportReady && esp_ota_get_next_update_partition(nullptr)!=nullptr;
   if(!otaReady) Serial.println("OTA unavailable (check partition layout / service initialization)");
   Serial.println("PMON field journal; legacy SD files retained. SUP live acquisition read-only.");
   lastStatus = millis();

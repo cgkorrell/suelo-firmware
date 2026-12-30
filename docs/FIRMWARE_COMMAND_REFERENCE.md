@@ -296,9 +296,11 @@ SUP1 0.8.8: all USB commands are available through authenticated MQTT with ident
 
 HMI accepts only diag, ota status, ota check, ota update on its own command topic. No equipment commands. PMON remote commands are listed in section 14.
 
-## 14. PMON field integration (installed 0.1.1 / 10101; candidate 0.1.2 / 10201)
+## 14. PMON field integration
 
 Source: [PMON.ino at compiled commit 00ecf430](https://github.com/cgkorrell/suelo-firmware/blob/00ecf430ca91232546f4271e800c5768cb38521e/apps/PMON/PMON.ino). This command set is from the separately compiled PMON integration candidate installed by USB at Rancho La Victoria on December 28–29. Main's PMON application remains a scaffold. Local Wi-Fi, MQTT, NVS, standard OTA partition migration, SW Victron and isolated battery 1 communications are verified on hardware with 10101; dual-battery addressing, SE installation, inverter calibration and actual OTA transfer remain unverified. No PMON OTA release has been published.
+
+Field update Dec 30: PMON 10201 USB installation verified; both arrays and inverter online; BMS1 raw SOC 103.70% rejected, BMS2 offline; SD initialization -20, internal heap 3104 B, largest block 1268 B, MQTT later offline. PMON 10301 combines UART readers and defers OTA workers; `diag` reports internal heap, reader/cloud stack headroom, worker allocation and SD health. `ota status` is allocation-free; `ota check` allocates poll worker, `ota update` allocates installer only for a validated newer manifest. Allocated OTA workers remain until reboot. Qualify normal logging before any OTA request. SUP1 stays on 80801 with scheduling off.
 
 ### USB startup configuration (19200 baud, Newline)
 
@@ -334,7 +336,7 @@ Use `suelo/rancho/pmon/cmd` with QoS 1, retain OFF, plain text. PMON must have W
 
 Installed 10101 also supports `bms status`, `bms scan`, `bms peer N` (2–15, volatile). Its legacy SD queue remains retained and uploads disabled. Single-battery SOC is not bank SOC, inverter watts provisional, total solar only when both MPPT readings fresh.
 
-### Coordinated source candidate 10201/80901 (not installed)
+### Coordinated source candidate 10301/80901 (SUP1 not installed)
 
 | Device | Command | Result |
 |---|---|---|
@@ -360,6 +362,6 @@ Keep schedule off for initial field qualification. SUP1 displays/logs LIVE power
 - Common on-demand OTA vocabulary; review legacy HMI automatic options.
 - Common basic SD/status and named-peer configuration vocabulary where supported; do not add hardware capabilities just for symmetry.
 - Topic-organized help and matching reference updates in same firmware commit.
-- PMON 10201 / SUP1 80901 candidate implements read-only LAN and Sheets ingestion; compilation, receiver deployment, OTA publication, physical measurement qualification and automatic energy scheduling remain pending.
+- PMON 10301 / SUP1 80901 candidate implements read-only LAN and Sheets ingestion; PMON 10201 was locally compiled and USB-installed but failed SD mount with low internal heap. 10301 source correction saves 24 KiB normal-operation task stacks; local compile and field verification pending. Receiver v5 installed, headers and existing SUP1 uploads verified. OTA publication, physical measurement qualification and automatic energy scheduling remain pending.
 
 Source references: libraries/SueloCore/src/controllers/BenchAWG.h, AutoAWGPolicy.h, TemperatureOffsets.h; libraries/SueloCore/src/services/AwgMqttPolicy.h, TelemetryJournal.cpp, SdService.cpp; apps/SUP1/SUP1.ino, SupSite.h, SupSchedule.h; apps/HMI1/HMI1.ino; apps/PMON/PMON.ino. This is a source-reviewed operator reference, not a new hardware qualification. Verify device-specific OTA/relay failure details against current diagnostics before unusual maintenance.
