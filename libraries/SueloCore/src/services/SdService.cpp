@@ -11,9 +11,9 @@ constexpr uint32_t SPI_HZ=4000000, TEST_BYTES=65536;
 constexpr size_t BLOCK=512;
 uint8_t pattern(uint32_t offset,uint32_t seed){return uint8_t(offset^(offset>>8)^(offset>>16)^seed^(seed>>16));}
 }
-bool SdService::begin(int cs,int clk,int mosi,int miso){
+bool SdService::begin(int cs,int clk,int mosi,int miso,bool retryWithoutMqtt){
  if(cs<0||clk<0||mosi<0||miso<0)return false;
- csPin=cs;clkPin=clk;mosiPin=mosi;misoPin=miso;
+ csPin=cs;clkPin=clk;mosiPin=mosi;misoPin=miso;retryExclusive=retryWithoutMqtt;
  return xTaskCreatePinnedToCore(entry,"suelo-sd",6144,this,tskIDLE_PRIORITY,&task,0)==pdPASS;
 }
 bool SdService::request(Job job){
@@ -46,20 +46,30 @@ void SdService::run(){
   uint32_t start=millis();int rc=0;bool stress=job==STRESS;
   if(stress)stressPassed.store(0);
   for(unsigned cycle=0;cycle<(stress?100U:1U);++cycle){
-   uint32_t wait=millis();bool lease=false;
-   HttpsTransport::storageWaiting(true);
-   while(millis()-wait<60000&&!HttpsTransport::otaPriority()){
-      if(HttpsTransport::tryAcquireStorage()){lease=true;break;}
+   auto attempt=[&](bool releaseMqtt)->int{
+    uint32_t wait=millis();bool lease=false;
+    HttpsTransport::storageWaiting(true);
+    while(millis()-wait<60000&&!HttpsTransport::otaPriority()){
+      if(HttpsTransport::tryAcquireStorage(releaseMqtt)){lease=true;break;}
       vTaskDelay(pdMS_TO_TICKS(100));
     }
-   HttpsTransport::storageWaiting(false);
-   uint32_t waited=millis()-wait;lockMs.store(waited);if(waited>maxLockMs.load())maxLockMs.store(waited);
-   if(!lease){rc=-10;break;}
-   if(cycle==0)heapBefore.store(ESP.getFreeHeap());
-   uint32_t fsStart=millis();rc=execute(stress?TEST:static_cast<Job>(job));
-   uint32_t duration=millis()-fsStart;fsMs.store(duration);if(duration>maxFsMs.load())maxFsMs.store(duration);
-   heapAfter.store(ESP.getFreeHeap());
-   HttpsTransport::release();
+    HttpsTransport::storageWaiting(false);
+    uint32_t waited=millis()-wait;lockMs.store(waited);if(waited>maxLockMs.load())maxLockMs.store(waited);
+    if(!lease)return -10;
+    if(cycle==0)heapBefore.store(ESP.getFreeHeap());
+    uint32_t fsStart=millis();int result=execute(stress?TEST:static_cast<Job>(job));
+    uint32_t duration=millis()-fsStart;fsMs.store(duration);if(duration>maxFsMs.load())maxFsMs.store(duration);
+    heapAfter.store(ESP.getFreeHeap());
+    HttpsTransport::release();return result;
+   };
+   rc=attempt(exclusiveMount.load());
+   // Retry only failed initialization, never a partially executed write.
+   if(rc==-20&&retryExclusive&&!exclusiveMount.load()){
+    Serial.printf("SD_RETRY init_failed internal=%lu largest=%lu; release MQTT TLS\n",
+      (unsigned long)mountInternalBefore.load(),(unsigned long)mountLargestBefore.load());
+    rc=attempt(true);
+    if(rc==0)exclusiveMount.store(true);
+   }
    if(rc)break;
    if(stress){++stressPassed;Serial.printf("SD_STRESS cycle=%u/100 heap=%lu\n",cycle+1,(unsigned long)heapAfter.load());}
    // Give polling/upload workers an opportunity between independent cycles.
@@ -124,7 +134,7 @@ int SdService::files(){
 }
 void SdService::status(bool bootEnabled,Print& out) const{
  out.printf("SD_TIMING lock_ms=%lu max_lock_ms=%lu fs_ms=%lu max_fs_ms=%lu\n",(unsigned long)lockMs.load(),(unsigned long)maxLockMs.load(),(unsigned long)fsMs.load(),(unsigned long)maxFsMs.load());
- out.printf("SD_POLICY on_demand=1 mounts=%lu unmounts=%lu stress_passed=%lu stack_free_bytes=%lu capacity_cached=1\n",(unsigned long)mounts.load(),(unsigned long)unmounts.load(),(unsigned long)stressPassed.load(),(unsigned long)stackFree.load());
+ out.printf("SD_POLICY on_demand=1 mounts=%lu unmounts=%lu stress_passed=%lu stack_free_bytes=%lu capacity_cached=1 exclusive_mqtt=%d\n",(unsigned long)mounts.load(),(unsigned long)unmounts.load(),(unsigned long)stressPassed.load(),(unsigned long)stackFree.load(),int(exclusiveMount.load()));
  out.printf("SD available=%d enabled=%d mounted=%d busy=%d spi_hz=%lu jobs=%lu errors=%lu last_result=%d last_ms=%lu max_ms=%lu heap_before=%lu heap_after=%lu capacity_mib=%lu free_mib=%lu\n",available(),bootEnabled,mounted(),busy(),(unsigned long)SPI_HZ,(unsigned long)jobs.load(),(unsigned long)errors.load(),result.load(),(unsigned long)elapsed.load(),(unsigned long)maxElapsed.load(),(unsigned long)heapBefore.load(),(unsigned long)heapAfter.load(),(unsigned long)capacityMiB.load(),(unsigned long)freeMiB.load());
  const int mountError=lastMountError.load();
  out.printf("SD_MOUNT phase=%s result=%d internal_before=%lu internal_after=%lu largest_before=%lu largest_after=%lu\n",

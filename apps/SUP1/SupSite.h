@@ -65,13 +65,14 @@ public:
   esp_log_level_set("i2c.master",ESP_LOG_NONE);
   Wire.begin(SHT_SDA,SHT_SCL,100000);Wire.setTimeOut(50);plenum.begin(Wire,0x44);
   registry.load("SUP1");earth.begin(EARTH_PIN,suelo::Bus::JFAN,registry);
-  const bool storage=sd.begin(SD_CS,SD_CLK,SD_MOSI,SD_MISO);
+  const bool storage=sd.begin(SD_CS,SD_CLK,SD_MOSI,SD_MISO,true);
   cloudReady=cloud.begin("SUP1",sd,storage,version,build,online,clock);
   if(cloudReady){cloud.setStorageEnabled(sdEnabled);Preferences p;if(p.begin("sup1cloud",true)){cloudWanted=p.getBool("enabled",false);p.end();}}
   else Serial.println("SUP1 Sheets/journal worker unavailable; site control unchanged");
   lastLog=millis()-55000;
  }
  void pauseCloud(bool paused){if(!cloudReady||paused==cloudPaused)return;cloudPaused=paused;if(paused)cloud.disable();else if(cloudWanted)cloud.enable();}
+ bool plenumPending()const{return plenum.measurementPending();}
  void sensors(){servicePlenum();earth.update();pmon.service(millis());if(!sim){soc=pmon.soc;solar=pmon.solar;load=pmon.load;}}
  void fields(char* out,size_t cap,const suphealth::Monitor& h)const{
   snprintf(out,cap,"plenum_c=%.2f plenum_rh=%.2f earth_in_c=%.2f earth60_c=%.2f earth120_c=%.2f pressure_pa=NA fan_duty=%u fan_ok=%d sd_enabled=%d sd_ok=%d sd_ok_count=%lu sd_errors=%lu power_source=%s soc=%.1f solar_w=%.1f load_w=%.1f schedule=%d limits=%d desired=%u selected=%u pending=%u awaiting=%u cmd_fail_awg1=%lu cmd_fail_awg2=%lu last_cmd_fail=%s awg1=%s awg2=%s",
@@ -136,7 +137,8 @@ public:
  bool command(const String& s,const suphealth::Monitor& h,Print& out=Serial){
   if(s=="pmon status"){pmon.status(out);return true;}
   if(s.startsWith("pmon peer ")){char ip[16],key[65],extra;bool ok=sscanf(s.c_str(),"pmon peer %15s %64s %c",ip,key,&extra)==2&&pmon.configure(ip,key);memset(key,0,sizeof key);out.println(ok?"PMON peer saved; key hidden":"PMON peer rejected");return true;}
-  if(s=="fan status"||s=="sensors status"||s=="schedule status"||s=="sd status"){report(h,out);return true;}
+  if(s=="sd status"){sd.status(sdEnabled,out);return true;}
+  if(s=="fan status"||s=="sensors status"||s=="schedule status"){report(h,out);return true;}
   if(s=="sensors inventory"){earth.printInventory(out);return true;}
   if(s.startsWith("fan duty ")){unsigned n;char extra;if(sscanf(s.c_str(),"fan duty %u %c",&n,&extra)==1&&(n==0||(n>=50&&n<=100)))out.println(duty(n)?"FAN OK":"FAN FAILED");else out.println("FAN_REJECT use 0 or 50..100");return true;}
   if(s=="sd on"||s=="sd off"){sdEnabled=s.endsWith("on");if(cloudReady)cloud.setStorageEnabled(sdEnabled);out.println(sdEnabled?"SD logging ON":"SD logging OFF");return true;}

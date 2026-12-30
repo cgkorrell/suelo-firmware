@@ -10,7 +10,7 @@ public:
   static bool tryAcquireMqtt();
   static bool mqttPauseRequested();
   static void mqttReleased();
-  static bool tryAcquireStorage();
+  static bool tryAcquireStorage(bool releaseMqtt=false);
   // Explicit AWG OTA wins over new SD mount requests; never abort an active job.
   static void setOtaPriority(bool on);
   static bool otaPriority();

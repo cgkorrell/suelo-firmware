@@ -32,6 +32,7 @@ suelo::AwgLanService hmiLan;
 suelo::OtaPollService otaPoll;
 suelo::OtaInstaller otaInstaller;
 bool otaReady=false, otaStorageOK=true, otaInstalling=false;
+bool otaPollStarted=false, otaInstallerStarted=false;
 bool otaBootPending=false, otaLatched=false, otaRequested=false;
 uint32_t otaTarget=0, otaRequestAt=0;
 bool otaCheckPending=false, mqttTlsOwned=false;
@@ -304,7 +305,10 @@ void otaFields(char* out,size_t cap){
 void otaStatus(){
   char fields[400];otaFields(fields,sizeof fields);
   char msg[500];snprintf(msg,sizeof msg,"DEVICE=SUP1 VERSION=%s BUILD=%u %s",VERSION,BUILD,fields);
-  console.println(msg);otaPoll.printStatus(console);otaInstaller.status(console);
+  console.println(msg);
+  if(otaPollStarted)otaPoll.printStatus(console);
+  else console.printf("OTA state=NOT_CHECKED polling=0 current=%s build=%u workers_deferred=1\n",VERSION,BUILD);
+  otaInstaller.status(console);
 }
 void otaFail(const char* why){
   sampleOtaHeap();otaInstaller.permit(false);otaInstalling=false;otaLatched=true;otaRequested=false;
@@ -313,6 +317,7 @@ void otaFail(const char* why){
 }
 void otaStart(const suelo::OtaManifest& m){
   if(!otaSafe()||otaBlocked()||!otaReady||otaInstaller.state()!=suelo::OtaInstaller::IDLE||!otaOnline()||!otaClock()||strcmp(m.target,"SUP1")||m.build<=BUILD){event("OTA_REJECT interlock or invalid candidate");return;}
+  if(!otaInstallerStarted&&!(otaInstallerStarted=otaInstaller.begin())){event("OTA_REJECT installer worker allocation failed");return;}
   // Persist OTA intent before writing inactive slot.
   statusDirty=true;outputsOff();
   otaHeapStart=otaHeapMin=ESP.getFreeHeap();otaLargestMin=largestInternal();
@@ -363,6 +368,7 @@ bool otaCommand(const String& s){
   if(s=="ota check"||s=="ota update"){
     if(!otaReady||otaBlocked()||otaCheckPending||!otaOnline()||!otaClock()){event("OTA_REJECT unavailable, busy or fault latched");return true;}
     if(s=="ota update"&&!otaSafe()){event("OTA_REJECT interlock");return true;}
+    if(!otaPollStarted&&!(otaPollStarted=otaPoll.begin("SUP1",VERSION,BUILD,otaOnline,otaClock))){event("OTA_CHECK_REJECT poll worker allocation failed");return true;}
     if(!otaPoll.requestOnce()){event("OTA_CHECK_REJECT unavailable");return true;}
     otaCheckPending=true;otaRequested=s=="ota update";otaRequestAt=millis();site.pauseCloud(true);
     event(s=="ota update"?"OTA_UPDATE_REQUESTED":"OTA_CHECK_REQUESTED");return true;
@@ -617,7 +623,8 @@ void setup() {
   if(!hmiLan.begin("SUP1",VERSION,BUILD))console.println("HMI LAN unavailable; supervisor control unchanged");
   otaRestore();
   otaPoll.enable(false);
-  otaReady=suelo::HttpsTransport::begin()&&otaPoll.begin("SUP1",VERSION,BUILD,otaOnline,otaClock)&&otaInstaller.begin();
+  // Keep 16 KiB of idle OTA stacks available for SD/TLS.
+  otaReady=suelo::HttpsTransport::begin()&&esp_ota_get_next_update_partition(nullptr)!=nullptr;
   if(!otaReady)console.println("OTA unavailable; verify dual application partition scheme and heap");
   site.begin(VERSION,BUILD,otaOnline,otaClock);
   console.printf("\nSUELO SUP1(r2) | %s | build=%u | INTEGRATION CANDIDATE\n",VERSION,BUILD);
@@ -630,7 +637,8 @@ void loop() {
   serviceSerial();
   serviceOta();
   site.pauseCloud(otaBlocked()||otaCheckPending||otaRequested);
-  if(pulseChannel<0) serviceNetwork();
+  // Complete the short SHT reset/measurement/read sequence before blocking MQTT calls.
+  if(pulseChannel<0&&!site.plenumPending()) serviceNetwork();
   if(pulseChannel<0) serviceHealth();
   if(pulseChannel<0){
     site.sensors();

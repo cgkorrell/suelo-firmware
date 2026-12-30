@@ -300,7 +300,7 @@ HMI accepts only diag, ota status, ota check, ota update on its own command topi
 
 Source: [PMON.ino at compiled commit 00ecf430](https://github.com/cgkorrell/suelo-firmware/blob/00ecf430ca91232546f4271e800c5768cb38521e/apps/PMON/PMON.ino). This command set is from the separately compiled PMON integration candidate installed by USB at Rancho La Victoria on December 28–29. Main's PMON application remains a scaffold. Local Wi-Fi, MQTT, NVS, standard OTA partition migration, SW Victron and isolated battery 1 communications are verified on hardware with 10101; dual-battery addressing, SE installation, inverter calibration and actual OTA transfer remain unverified. No PMON OTA release has been published.
 
-Field update Dec 30: PMON 10201 USB installation verified; both arrays and inverter online; BMS1 raw SOC 103.70% rejected, BMS2 offline; SD initialization -20, internal heap 3104 B, largest block 1268 B, MQTT later offline. PMON 10301 combines UART readers and defers OTA workers; `diag` reports internal heap, reader/cloud stack headroom, worker allocation and SD health. `ota status` is allocation-free; `ota check` allocates poll worker, `ota update` allocates installer only for a validated newer manifest. Allocated OTA workers remain until reboot. Qualify normal logging before any OTA request. SUP1 stays on 80801 with scheduling off.
+Field update Dec 30: PMON 10201 USB installation verified; both arrays and inverter online; BMS1 raw SOC 103.70% rejected, BMS2 offline; SD initialization -20, internal heap 3104 B, largest block 1268 B, MQTT later offline. PMON 10301 combines UART readers and defers OTA workers; `diag` reports internal heap, reader/cloud stack headroom, worker allocation and SD health. `ota status` is allocation-free; `ota check` allocates poll worker, `ota update` allocates installer only for a validated newer manifest. Allocated OTA workers remain until reboot. Qualify normal logging before any OTA request. SUP1 80901 installed by USB; PMON peer fresh, Sheets RAM fallback, persistent SD -20 and SHT recovery cycles. SUP1 81001 corrective source defers OTA stacks, retries failed SD initialization with MQTT TLS released, exposes full `sd status`, and finishes pending SHT measurements before MQTT calls. Keep scheduling off.
 
 ### USB startup configuration (19200 baud, Newline)
 
@@ -336,7 +336,7 @@ Use `suelo/rancho/pmon/cmd` with QoS 1, retain OFF, plain text. PMON must have W
 
 Installed 10101 also supports `bms status`, `bms scan`, `bms peer N` (2–15, volatile). Its legacy SD queue remains retained and uploads disabled. Single-battery SOC is not bank SOC, inverter watts provisional, total solar only when both MPPT readings fresh.
 
-### Coordinated source candidate 10301/80901 (SUP1 not installed)
+### Coordinated source candidate 10301/81001 (SUP1 corrective build)
 
 | Device | Command | Result |
 |---|---|---|
@@ -347,8 +347,8 @@ Installed 10101 also supports `bms status`, `bms scan`, `bms peer N` (2–15, vo
 | PMON | `sheets url URL`, `sheets key KEY`, `sheets save` | Stage existing receiver URL/key and persist while uploads off; reboot applies. |
 | PMON | `sheets on`, `sheets off` | Persist upload enable; local SD journal continues. |
 | PMON | `sheets status`, `sync status`, `sync now`, `sd status`, `mqtt status` | Acknowledgment, backlog, SD and network diagnostics. |
-| SUP1 80901 | `pmon peer 192.168.0.20 KEY` | Save read-only PMON peer, matching PMON SUP key. |
-| SUP1 80901 | `pmon status` | Authenticated feed freshness, accepted/rejected requests, completeness and provisional load. |
+| SUP1 81001 | `pmon peer 192.168.0.20 KEY` | Save read-only PMON peer, matching PMON SUP key. |
+| SUP1 81001 | `pmon status` | Authenticated feed freshness, accepted/rejected requests, completeness and provisional load. |
 | HMI1 existing firmware | `lan PMON 192.168.0.20 KEY` | USB only. Use the PMON HMI key, distinct from SUP key. |
 
 Keep schedule off for initial field qualification. SUP1 displays/logs LIVE power values but automatic scheduling still requires explicit bench simulation until actual measurements are qualified. Old PMON /queue.log and checkpoints are not migrated or deleted. Receiver v5 must be installed on existing spreadsheet-bound deployment and setup run before enabling PMON uploads; AWG/SUP records remain compatible. Missing array/bank values are blank rather than zero, complete solar only from two fresh arrays. PowerMonitor uses 33 columns (23 power values + record/provenance). No PMON actuator commands. Publication remains explicit and requires successful compilation and approval; first PMON OTA is not yet field-tested.

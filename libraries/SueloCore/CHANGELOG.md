@@ -1,3 +1,6 @@
+## 0.10.15 — SUP1 field SD and sensor correction
+- SUP1 only: defer OTA stacks until explicitly requested; retry SD initialization once after releasing MQTT TLS if ordinary mount fails, retain that policy until reboot only after successful recovery; expose full SD diagnostics. Other callers retain existing SD policy. Finish SHT measurement before potentially blocking MQTT calls; validity rules unchanged. No wiring, schema, receiver, relay or scheduler change. Source candidate pending compile and field verification.
+
 ## 0.10.14 — PMON local telemetry and shared journal
 - Extend existing read-only LAN responder for PMON with independently keyed HMI/SUP peers, full versus partial solar validity and provisional inverter power. PMON journal uses the existing 23-value v3 envelope and a separate CSV header; AWG/SUP schemas unchanged. Source candidate only.
 
