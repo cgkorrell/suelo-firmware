@@ -51,6 +51,9 @@ constexpr char API_TOKEN[]="";
 #include <SueloCore.h>
 #include <services/ConnectivityService.h>
 #include <services/AwgMqttService.h>
+#include <services/AwgLanService.h>
+#include <services/SdService.h>
+#include <services/GoogleSheetsService.h>
 #include <services/HttpsTransport.h>
 #include <services/OtaPollService.h>
 #include <services/OtaInstaller.h>
@@ -58,6 +61,11 @@ constexpr char API_TOKEN[]="";
 #include "PmonVersion.h"
 static suelo::ConnectivityService net;
 static suelo::AwgMqttService mqtt;
+static suelo::AwgLanService pmonLan;
+static suelo::SdService fieldSd;
+static suelo::GoogleSheetsService cloud;
+static bool cloudReady=false,cloudWanted=false;
+static uint32_t lastFieldSample=0;
 static suelo::OtaPollService otaPoll;
 static suelo::OtaInstaller otaInstaller;
 static bool networkReady=false, otaReady=false, otaCheckPending=false, otaInstallRequested=false, otaInstalling=false;
@@ -902,7 +910,8 @@ static bool requestBmsScan() {
 static bool setBmsPeer(uint8_t address) {
   if(!batteryPollReady || !batteryMutex)return false;
   if(xSemaphoreTake(batteryMutex,pdMS_TO_TICKS(100))!=pdTRUE)return false;
-  bool ok=battery.setPeer(address);xSemaphoreGive(batteryMutex);return ok;
+  bool ok=battery.setPeer(address);xSemaphoreGive(batteryMutex);
+  if(ok){Preferences p;ok=p.begin("pmonfield",false);if(ok){ok=p.putUChar("bms_peer",address)==1;p.end();}}return ok;
 }
 static bool bmsUsable(const ep48100::Telemetry& t,uint32_t now) {
   return t.linkState(now)==ep48100::LinkState::Online &&
@@ -994,6 +1003,90 @@ static void bootConfig() {
   }
 }
 
+
+struct FieldPower {
+  suelo::lanproto::Sample lan{};
+  suelo::CloudSample row{};
+  VictronData se,sw;
+  BatteryPair pair{};
+  bool seOk=false,swOk=false,gotPair=false;
+  SueloZetawale::Reading inv{};
+};
+static FieldPower fieldPower(uint32_t now) {
+  FieldPower p;
+  for(float& v:p.row.values)v=NAN;
+  bool got=copySnapshots(p.se,p.sw);p.seOk=got&&isFresh(p.se);p.swOk=got&&isFresh(p.sw);
+  auto& v=p.row.values;v[0]=p.seOk;v[4]=p.swOk;
+  if(p.seOk){v[1]=p.se.pvVoltage;v[2]=p.se.pvPower;v[3]=p.se.chargeCurrent;}
+  if(p.swOk){v[5]=p.sw.pvVoltage;v[6]=p.sw.pvPower;v[7]=p.sw.chargeCurrent;}
+  p.lan.at=now;p.lan.valid=true;p.lan.equipmentKnown=true;p.lan.displayState="OK";
+  if(p.seOk||p.swOk)p.lan.knownSolarW=(p.seOk?p.se.pvPower:0)+(p.swOk?p.sw.pvPower:0);
+  p.lan.solarComplete=p.seOk&&p.swOk;
+  if(p.lan.solarComplete){p.lan.solarW=p.lan.knownSolarW;v[22]=p.lan.solarW;}
+  p.gotPair=copyBatteryPair(p.pair);
+  if(p.gotPair){
+    for(unsigned i=0;i<2;i++){
+      const auto& t=i?p.pair.second:p.pair.first;
+      if(!t.analogFresh(now)||!t.analog.fullCentiAh||t.analog.remainingCentiAh>t.analog.fullCentiAh)continue;
+      unsigned k=8+5*i;const auto& a=t.analog;
+      v[k]=a.voltageV();v[k+1]=a.currentA();v[k+2]=a.socPct();v[k+3]=a.remainingAh();v[k+4]=a.fullAh();
+    }
+    if(bmsUsable(p.pair.first,now)&&bmsUsable(p.pair.second,now)){
+      const auto& a=p.pair.first.analog;const auto& b=p.pair.second.analog;
+      v[18]=100.0f*(a.remainingAh()+b.remainingAh())/(a.fullAh()+b.fullAh());
+      v[19]=a.currentA()+b.currentA();v[20]=a.powerW()+b.powerW();
+      p.lan.soc10=lroundf(v[18]*10);
+    }
+  }
+  p.inv=SueloZetawale::latestReading();
+  if(p.inv.available&&p.inv.fresh&&isfinite(p.inv.acWatts)&&p.inv.acWatts>=0){
+    v[21]=p.inv.acWatts;p.lan.loadW=lroundf(p.inv.acWatts);p.lan.loadProvisional=true;
+  }
+  return p;
+}
+class PmonReplyPrint : public Print {
+  char line[370]{};size_t n=0;bool diagnostic;
+public:
+  explicit PmonReplyPrint(bool d=false):diagnostic(d){}
+  using Print::write;
+  size_t write(uint8_t c) override {
+    if(c=='\r')return 1;
+    if(c=='\n'||n==sizeof line-1){if(n){line[n]=0;Serial.println(line);mqtt.reply(line,diagnostic);n=0;}if(c=='\n')return 1;}
+    line[n++]=char(c);return 1;
+  }
+};
+static void fieldDiag() {
+  uint32_t now=millis();auto p=fieldPower(now);PmonReplyPrint out(true);
+  out.printf("DEVICE=PMON VERSION=%s BUILD=%lu uptime_s=%lu IP=%s RSSI=%ld heap=%lu min_heap=%lu\n",VERSION,(unsigned long)BUILD,(unsigned long)(now/1000),WiFi.localIP().toString().c_str(),(long)WiFi.RSSI(),(unsigned long)ESP.getFreeHeap(),(unsigned long)ESP.getMinFreeHeap());
+  for(unsigned i=0;i<2;i++){const auto& d=i?p.sw:p.se;bool ok=i?p.swOk:p.seOk;
+    out.printf("VICTRON %s online=%d pv_v=%.2f pv_w=%.1f battery_v=%.2f charge_a=%.2f age_ms=%lu valid=%lu invalid=%lu\n",i?"SW":"SE",ok,ok?d.pvVoltage:NAN,ok?float(d.pvPower):NAN,ok?d.batteryVoltage:NAN,ok?d.chargeCurrent:NAN,(unsigned long)(d.validFrames?now-d.lastValidFrame:UINT32_MAX),(unsigned long)d.validFrames,(unsigned long)d.invalidFrames);}
+  if(p.gotPair)for(unsigned i=0;i<2;i++){const auto& t=i?p.pair.second:p.pair.first;const auto& a=t.analog;bool ok=t.analogFresh(now);
+    out.printf("BMS addr=%u %s v=%.3f a=%.2f w=%.1f soc=%.2f remaining_ah=%.2f full_ah=%.2f cycles=%d cell_delta_mv=%d age_ms=%lu errors=%lu\n",i?p.pair.peer:1,ep48100::linkText(t.linkState(now)),ok?a.voltageV():NAN,ok?a.currentA():NAN,ok?a.powerW():NAN,ok&&a.fullCentiAh?a.socPct():NAN,ok?a.remainingAh():NAN,ok?a.fullAh():NAN,ok?int(a.cycles):-1,ok?int(a.imbalanceMv()):-1,(unsigned long)(t.lastSuccessfulReadMs?now-t.lastSuccessfulReadMs:UINT32_MAX),(unsigned long)t.errors);}
+  auto& v=p.row.values;
+  out.printf("BANK soc=%.2f current_a=%.2f power_w=%.1f known_solar_w=%ld complete=%d\n",v[18],v[19],v[20],(long)p.lan.knownSolarW,p.lan.solarComplete);
+  auto stats=SueloZetawale::latestStats();
+  out.printf("INVERTER online=%d ac_w=%.1f calibration=PROVISIONAL age_ms=%lu good=%lu bad=%lu SD_ready=%d cloud_ready=%d OTA_ready=%d\n",p.inv.available&&p.inv.fresh,v[21],(unsigned long)p.inv.ageMs,(unsigned long)stats.goodFrames,(unsigned long)stats.badFrames,sdReady,cloudReady,otaReady);
+}
+static bool fieldCommand(const char* s) {
+  PmonReplyPrint out;
+  if(!strcmp(s,"lan status")){pmonLan.status(out);return true;}
+  if(!strncmp(s,"lan ",4)){
+    char peer[8]{},ip[16]{},key[65]{},extra;
+    bool ok=sscanf(s,"lan %7s %15s %64s %c",peer,ip,key,&extra)==3&&(!strcmp(peer,"sup")||!strcmp(peer,"hmi"))&&pmonLan.configure(!strcmp(peer,"hmi"),ip,key);
+    memset(key,0,sizeof key);out.println(ok?"LAN configuration queued; verify lan status":"LAN configuration rejected");return ok;
+  }
+  if(!strcmp(s,"sheets status")){if(cloudReady){cloud.printStatus(out);cloud.printSyncStatus(out);}else out.println("Sheets service unavailable");return true;}
+  if(!strcmp(s,"sync status")){if(cloudReady)cloud.printSyncStatus(out);else out.println("Journal unavailable");return true;}
+  if(!strcmp(s,"sync now")){bool ok=cloudReady&&cloud.syncNow();out.println(ok?"SYNC replay requested":"SYNC unavailable");return ok;}
+  if(!strncmp(s,"sheets url ",11)){bool ok=cloudReady&&cloud.stageUrl(s+11);out.println(ok?"Sheets URL staged":"Sheets URL rejected");return ok;}
+  if(!strncmp(s,"sheets key ",11)){bool ok=cloudReady&&cloud.stageKey(s+11);out.println(ok?"Sheets key staged":"Sheets key rejected");return ok;}
+  if(!strcmp(s,"sheets save")){bool ok=cloudReady&&!cloudWanted&&cloud.save();out.println(ok?"Sheets saved; reboot to apply":"Sheets save rejected; turn uploads off first");return ok;}
+  if(!strcmp(s,"sheets on")||!strcmp(s,"sheets off")){
+    bool on=!strcmp(s,"sheets on");bool ok=cloudReady&&(!on||cloud.enable());if(ok){if(!on)cloud.disable();cloudWanted=on;Preferences p;ok=p.begin("pmonfield",false);if(ok){ok=p.putBool("sheets_on",on)==1;p.end();}}out.println(ok?"Sheets setting saved":"Sheets setting rejected");return ok;
+  }
+  return false;
+}
+
 static void makePmonStatus(char* out,size_t cap) {
   VictronData se,sw; bool pair=copySnapshots(se,sw); bool seOk=pair&&isFresh(se), swOk=pair&&isFresh(sw);
   ep48100::Telemetry bms; bool bmsOk=copyBatterySnapshot(bms)&&bms.analogFresh(millis());
@@ -1003,7 +1096,7 @@ static void makePmonStatus(char* out,size_t cap) {
   if(seOk&&swOk)snprintf(solar,sizeof solar,"%ld",long(se.pvPower)+long(sw.pvPower));
   if(bmsOk)snprintf(soc,sizeof soc,"%.2f",bms.analog.socPct());
   if(invOk)snprintf(load,sizeof load,"%.1f",inv.acWatts);
-  snprintf(out,cap,"DEVICE=PMON VERSION=%s BUILD=%lu\nSE pv_w=%s\nSW pv_w=%s\nsolar_w=%s\nBMS address=1 soc_pct=%s (single battery; not bank SOC)\ninverter_ac_w=%s (provisional calibration)\nSD ready=%d; legacy upload OFF\nIP=%s; OTA ready=%d",VERSION,(unsigned long)BUILD,a,b,solar,soc,load,int(sdReady),net.connected()?WiFi.localIP().toString().c_str():"UNAVAILABLE",int(otaReady));
+  snprintf(out,cap,"DEVICE=PMON VERSION=%s BUILD=%lu\nSE pv_w=%s\nSW pv_w=%s\nsolar_w=%s\nBMS address=1 soc_pct=%s (single battery; not bank SOC)\ninverter_ac_w=%s (provisional calibration)\nSD ready=%d; field journal\nIP=%s; OTA ready=%d",VERSION,(unsigned long)BUILD,a,b,solar,soc,load,int(sdReady),net.connected()?WiFi.localIP().toString().c_str():"UNAVAILABLE",int(otaReady));
 }
 static void pmonReply(const char* s,bool diag=false) {Serial.println(s);mqtt.reply(s,diag);}
 static void pmonOtaStatus(){
@@ -1014,11 +1107,13 @@ static void servicePmonNetwork(uint32_t now){
   suelo::AwgMqttService::Request req{};
   if(mqtt.take(req,otaInstalling)){
     const char* s=req.command; bool accepted=true;
-    if(!strcmp(s,"status")||!strcmp(s,"diag")){char report[380];makePmonStatus(report,sizeof report);pmonReply(report,!strcmp(s,"diag"));}
+    if(!strcmp(s,"status")){char report[380];makePmonStatus(report,sizeof report);pmonReply(report);}
+    else if(!strcmp(s,"diag"))fieldDiag();
+    else if(!strncmp(s,"lan ",4)||!strncmp(s,"sheets ",7)||!strncmp(s,"sync ",5))accepted=fieldCommand(s);
     else if(!strcmp(s,"bms status")){BatteryPair p;char report[480];if(copyBatteryPair(p)){formatBmsPair(report,sizeof report,p,now);pmonReply(report);}else{pmonReply("BMS unavailable");accepted=false;}}
     else if(!strcmp(s,"bms scan")){accepted=requestBmsScan();pmonReply(accepted?"BMS read-only scan started (1..15); use bms status":"BMS scan busy or unavailable");}
-    else if(!strncmp(s,"bms peer ",9)){char* end=nullptr;long a=strtol(s+9,&end,10);accepted=end!=s+9&&*end=='\0'&&a>=2&&a<=15&&setBmsPeer(uint8_t(a));pmonReply(accepted?"BMS peer selected until reboot; verify physical identity":"BMS peer rejected; use 2..15");}
-    else if(!strcmp(s,"help"))pmonReply("status | diag | version | wifi status | bms scan | bms status | bms peer N | ota status | ota check | ota update | reboot; credentials via USB boot setup");
+    else if(!strncmp(s,"bms peer ",9)){char* end=nullptr;long a=strtol(s+9,&end,10);accepted=end!=s+9&&*end=='\0'&&a>=2&&a<=15&&setBmsPeer(uint8_t(a));pmonReply(accepted?"BMS peer saved; verify physical identity":"BMS peer rejected; use 2..15");}
+    else if(!strcmp(s,"help"))pmonReply("status | diag | version | wifi status | bms scan/status/peer N | lan status/hmi IP KEY/sup IP KEY | sheets status/url/key/save/on/off | sync status/now | ota status/check/update | reboot");
     else if(!strcmp(s,"version")){char b[100];snprintf(b,sizeof b,"DEVICE=PMON VERSION=%s BUILD=%lu",VERSION,(unsigned long)BUILD);pmonReply(b);}
     else if(!strcmp(s,"wifi status")){char b[100];snprintf(b,sizeof b,"WIFI connected=%d IP=%s",int(net.connected()),net.connected()?WiFi.localIP().toString().c_str():"UNAVAILABLE");pmonReply(b);}
     else if(!strcmp(s,"ota status"))pmonOtaStatus();
@@ -1036,14 +1131,14 @@ static void servicePmonNetwork(uint32_t now){
       otaCheckPending=false;suelo::OtaManifest m{};
       if(!otaPoll.newer(m)){pmonReply("OTA no newer validated manifest");pmonOtaStatus();}
       else if(!otaInstallRequested){pmonOtaStatus();}
-      else {otaInstaller.clear();otaInstaller.permit(true);if(otaInstaller.start(m,BUILD)){otaInstalling=true;pmonReply("OTA download requested");}else{otaInstaller.permit(false);pmonReply("OTA installer rejected");}}
+      else {if(cloudReady)cloud.disable();otaInstaller.clear();otaInstaller.permit(true);if(otaInstaller.start(m,BUILD)){otaInstalling=true;pmonReply("OTA download requested");}else{otaInstaller.permit(false);pmonReply("OTA installer rejected");if(cloudReady&&cloudWanted)cloud.enable();}}
     }
   }
   if(otaInstalling){
     if(!net.connected())otaInstaller.permit(false);
     auto state=otaInstaller.state();
-    if(state==suelo::OtaInstaller::VERIFIED){if(otaInstaller.activate()){Serial.println("OTA verified; rebooting");Serial.flush();ESP.restart();}else{otaInstaller.permit(false);otaInstalling=false;pmonReply("OTA activation failed");}}
-    else if(state==suelo::OtaInstaller::FAILED){otaInstaller.permit(false);otaInstalling=false;pmonReply("OTA failed; running image retained");pmonOtaStatus();}
+    if(state==suelo::OtaInstaller::VERIFIED){if(otaInstaller.activate()){Serial.println("OTA verified; rebooting");Serial.flush();ESP.restart();}else{otaInstaller.permit(false);otaInstalling=false;pmonReply("OTA activation failed");if(cloudReady&&cloudWanted)cloud.enable();}}
+    else if(state==suelo::OtaInstaller::FAILED){otaInstaller.permit(false);otaInstalling=false;pmonReply("OTA failed; running image retained");if(cloudReady&&cloudWanted)cloud.enable();pmonOtaStatus();}
   }
 }
 
@@ -1090,6 +1185,7 @@ void setup() {
   } else {
     battery.setPeriods(5000, 15000);
     battery.begin(9600, PIN_BMS_RX, PIN_BMS_TX); // Hardware UART2, 8N1
+    Preferences p;if(p.begin("pmonfield",true)){uint8_t a=p.getUChar("bms_peer",2);if(a>=2&&a<=15)battery.setPeer(a);p.end();}
     BaseType_t bmsTask = xTaskCreatePinnedToCore(
       batteryReaderTask, "EP48100", 8192, nullptr, 2, nullptr, 1);
     batteryPollReady = (bmsTask == pdPASS);
@@ -1098,28 +1194,19 @@ void setup() {
     if (!batteryPollReady) batteryUart.end();
   }
 
-  idReady = prepareIdentity();
-  Serial.printf("Unique ID source: %s | Chip %s | Boot %lu\n",
-    idReady ? "READY" : "FAILED", chipID.c_str(), (unsigned long)bootNumber);
-
-  sdSPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  sdReady = SD.begin(SD_CS, sdSPI, 4000000);
-  Serial.printf("microSD: %s\n", sdReady ? "READY" : "FAILED; uploads disabled");
-  if (sdReady) {
-    loadCheckpoint();
-    if (!repairUnterminatedTail()) {
-      Serial.println("FATAL: could not repair incomplete SD line");
-      sdReady = false;
-    }
-  }
-
+  // Retire the old uploader/queue path; never erase legacy /queue.log or checkpoints.
+  // One filesystem owner: shared SD worker only.
+  sdReady=fieldSd.begin(SD_CS,SD_SCK,SD_MOSI,SD_MISO);
+  pmonLan.begin("PMON",VERSION,BUILD);
   // ConnectivityService is the only Wi-Fi/SNTP owner.
   const bool transportReady=suelo::HttpsTransport::begin();
   if(networkReady && transportReady && !mqtt.begin("PMON",VERSION,BUILD,net)) Serial.println("MQTT initialization failed");
+  cloudReady=transportReady&&cloud.begin("PMON",net,fieldSd,sdReady,VERSION,BUILD);
+  if(cloudReady){cloud.setStorageEnabled(sdReady);Preferences p;if(p.begin("pmonfield",true)){cloudWanted=p.getBool("sheets_on",false);p.end();}if(cloudWanted)cloud.enable();}
   otaPoll.enable(false);
   otaReady=networkReady && transportReady && otaPoll.begin("PMON",net,VERSION,BUILD) && otaInstaller.begin();
   if(!otaReady) Serial.println("OTA unavailable (check partition layout / service initialization)");
-  Serial.println("Legacy cloud upload OFF; SD queue retained. Live SUP scheduling not commissioned.");
+  Serial.println("PMON field journal; legacy SD files retained. SUP live acquisition read-only.");
   lastSample = millis();
   lastSend = millis();
   lastStatus = millis();
@@ -1132,50 +1219,11 @@ void setup() {
 }
 
 void loop() {
-  uint32_t now = millis();
-  if (!otaInstalling && now-lastSample >= SAMPLE_INTERVAL_MS) {
-    lastSample = now;
-    VictronData se, sw;
-    if (copySnapshots(se, sw)) {
-      String id = nextSampleId();
-      ep48100::Telemetry bmsSnapshot;
-      const bool gotBmsSnapshot = copyBatterySnapshot(bmsSnapshot);
-      if (!appendSample(id, sampleJSON(id, se, sw,
-           gotBmsSnapshot ? &bmsSnapshot : nullptr, millis()))) {
-        Serial.println("CRITICAL: sample not stored; upload refused to prevent silent loss");
-      }
-    }
-  }
-  if (!otaInstalling && now-lastSend >= nextRetryDelayMs) {
-    lastSend = now;
-    processQueue();
-  }
-  if (now-lastStatus >= STATUS_INTERVAL_MS) {
-    lastStatus = now;
-    VictronData se, sw;
-    if (copySnapshots(se, sw)) {
-      printStatus("SE", se);
-      printStatus("SW", sw);
-    }
-    SueloZetawale::report();
-    BatteryPair p;
-    if(copyBatteryPair(p)) {
-      const uint32_t nowBms=millis();
-      char report[480]; formatBmsPair(report,sizeof report,p,nowBms); Serial.println(report);
-      printBatteryStatus(p.first,nowBms,1);
-      printBatteryStatus(p.second,nowBms,p.peer);
-    } else Serial.println("BMS: UNAVAILABLE (poll task not running or snapshot lock timeout)");
-    Serial.printf("Victron SW: hardware UART0 RX GPIO%d | USB diagnostics @ %lu baud "
-                  "| software-UART overflow counter N/A\n",
-      PIN_VIC_SW_RX, (unsigned long)VE_DIRECT_BAUD);
-    uint32_t bytes = queueFileSize();
-    Serial.printf("Wi-Fi: %s | SD pending bytes: %lu | Acknowledged: %lu | Corrupt quarantined: %lu\n",
-      WiFi.status() == WL_CONNECTED ? "ONLINE" : "OFFLINE",
-      (unsigned long)(bytes > queueCursor ? bytes-queueCursor : 0),
-      (unsigned long)successfulAcks, (unsigned long)quarantinedLines);
-    net.printWifi();
-    if(net.connected()) Serial.printf("WIFI MAC=%s\n",WiFi.macAddress().c_str());
-  }
+  uint32_t now=millis();
+  static uint32_t lastLan=0;
+  if(!lastLan||uint32_t(now-lastLan)>=1000){lastLan=now;auto p=fieldPower(now);pmonLan.publish(p.lan);
+    if(!otaInstalling&&cloudReady&&cloud.samplingEnabled()&&uint32_t(now-lastFieldSample)>=60000){lastFieldSample=now;if(!cloud.enqueue(p.row))Serial.println("PMON telemetry sample not queued");}}
+  if(uint32_t(now-lastStatus)>=STATUS_INTERVAL_MS){lastStatus=now;VictronData se,sw;if(copySnapshots(se,sw)){printStatus("SE",se);printStatus("SW",sw);}SueloZetawale::report();}
   servicePmonNetwork(now);
   delay(5);
 }

@@ -13,8 +13,9 @@ namespace suelo {
 namespace {
 const char HEADER[]="record_id,utc,uptime_ms,sht_inlet_c,sht_inlet_rh,sht_outlet_c,sht_outlet_rh,inlet_dew_point_c,evap_inlet_c,comp_outlet_c,earth_tube_outlet_c,earth_tube_inlet_c,earth_tube_60_c,earth_tube_120_c,hx_raw,hx_grams,zaf_power,zaf_relay_reported,zaf_inhibit,zaf_lockout,zaf_permission,zaf_fan_code,zaf_status_age_ms,external_pwm_duty,free_heap_bytes,min_heap_bytes,system_state_code,ota_state_code,firmware_version,firmware_build,time_quality_code,crc32\n";
 const char SUP_HEADER[]="record_id,utc,uptime_ms,plenum_c,plenum_rh,plenum_dew_point_c,earth_inlet_c,earth_60ft_c,earth_120ft_c,earth_delta_c,pressure_pa,fan_pwm_pct,awg1_state_code,awg2_state_code,schedule_mode_code,desired_awgs,selected_mask,battery_soc_pct,solar_w,load_w,power_source_code,cmd_fail_awg1,cmd_fail_awg2,pending_mask,awaiting_mask,fan_ok,reserved_system_state,reserved_ota_state,firmware_version,firmware_build,time_quality_code,crc32\n";
-const char* headerFor(const char* device){return !strcmp(device,"SUP1")?SUP_HEADER:HEADER;}
-constexpr size_t MAX_HEADER=sizeof HEADER>sizeof SUP_HEADER?sizeof HEADER:sizeof SUP_HEADER;
+const char PMON_HEADER[]="record_id,utc,uptime_ms,se_online,se_pv_v,se_pv_w,se_charge_a,sw_online,sw_pv_v,sw_pv_w,sw_charge_a,bms1_v,bms1_a,bms1_soc_pct,bms1_remaining_ah,bms1_full_ah,bms2_v,bms2_a,bms2_soc_pct,bms2_remaining_ah,bms2_full_ah,bank_soc_pct,bank_current_a,bank_power_w,inverter_ac_w_provisional,solar_total_w,reserved_system_state,reserved_ota_state,firmware_version,firmware_build,time_quality_code,crc32\n";
+const char* headerFor(const char* device){return !strcmp(device,"SUP1")?SUP_HEADER:!strcmp(device,"PMON")?PMON_HEADER:HEADER;}
+constexpr size_t MAX_HEADER=sizeof PMON_HEADER>sizeof HEADER?(sizeof PMON_HEADER>sizeof SUP_HEADER?sizeof PMON_HEADER:sizeof SUP_HEADER):(sizeof HEADER>sizeof SUP_HEADER?sizeof HEADER:sizeof SUP_HEADER);
 constexpr uint32_t MAGIC=0x4a4e4c31;
 // All members are explicitly initialized; fixed-size, checksummed checkpoint format.
 struct DiskCursor {uint32_t magic,generation,segment,start,end;char recordId[48];uint32_t crc;};

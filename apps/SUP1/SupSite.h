@@ -13,6 +13,7 @@
 #include "SupHealth.h"
 #include <services/LanTelemetryProtocol.h>
 #include "SupSchedule.h"
+#include "SupPmon.h"
 namespace supsite {
 constexpr int EARTH_PIN=4,FAN_PIN=21,SHT_SDA=17,SHT_SCL=16,SD_CS=22,SD_CLK=18,SD_MOSI=23,SD_MISO=19;
 class Site {
@@ -22,6 +23,7 @@ class Site {
  suelo::FanDriver fan;
  suelo::SdService sd;
  suelo::GoogleSheetsService cloud;
+ PmonFeed pmon;
  bool cloudReady=false,cloudWanted=false,cloudPaused=true;
  int mode=-1; // -1 disabled, 0/1/2 fixed request count, 3 automatic
  uint8_t plan=0,pending=0;unsigned desired=0;
@@ -57,7 +59,7 @@ class Site {
 public:
  bool takeFailure(char* out,size_t cap){if(!failedEvent[0])return false;snprintf(out,cap,"%s",failedEvent);failedEvent[0]=0;return true;}
  void begin(const char* version,uint32_t build,bool (*online)(),bool (*clock)()){
-  fan.begin(FAN_PIN);duty(0);
+  pmon.begin();fan.begin(FAN_PIN);duty(0);
   // ESP-IDF emits repeated per-transaction errors even with Arduino debug disabled.
   // Preserve explicit sensor health and recovery messages instead.
   esp_log_level_set("i2c.master",ESP_LOG_NONE);
@@ -70,10 +72,10 @@ public:
   lastLog=millis()-55000;
  }
  void pauseCloud(bool paused){if(!cloudReady||paused==cloudPaused)return;cloudPaused=paused;if(paused)cloud.disable();else if(cloudWanted)cloud.enable();}
- void sensors(){servicePlenum();earth.update();}
+ void sensors(){servicePlenum();earth.update();pmon.service(millis());if(!sim){soc=pmon.soc;solar=pmon.solar;load=pmon.load;}}
  void fields(char* out,size_t cap,const suphealth::Monitor& h)const{
   snprintf(out,cap,"plenum_c=%.2f plenum_rh=%.2f earth_in_c=%.2f earth60_c=%.2f earth120_c=%.2f pressure_pa=NA fan_duty=%u fan_ok=%d sd_enabled=%d sd_ok=%d sd_ok_count=%lu sd_errors=%lu power_source=%s soc=%.1f solar_w=%.1f load_w=%.1f schedule=%d limits=%d desired=%u selected=%u pending=%u awaiting=%u cmd_fail_awg1=%lu cmd_fail_awg2=%lu last_cmd_fail=%s awg1=%s awg2=%s",
-    value(plenum.temperature),value(plenum.humidity),value(earth.readings[3]),value(earth.readings[4]),value(earth.readings[5]),fanOK?fan.duty():0,fanOK,sdEnabled,sd.healthy(),(unsigned long)sd.successfulJobs(),(unsigned long)sd.failedJobs(),sim?"SIM":"NONE",soc,solar,load,mode,limitsSet,desired,unsigned(plan),unsigned(pending),unsigned(awaitingMask()),(unsigned long)failures[0],(unsigned long)failures[1],lastFailure,state(h,0),state(h,1));
+    value(plenum.temperature),value(plenum.humidity),value(earth.readings[3]),value(earth.readings[4]),value(earth.readings[5]),fanOK?fan.duty():0,fanOK,sdEnabled,sd.healthy(),(unsigned long)sd.successfulJobs(),(unsigned long)sd.failedJobs(),sim?"SIM":pmon.fresh(millis())?"PMON":"NONE",soc,solar,load,mode,limitsSet,desired,unsigned(plan),unsigned(pending),unsigned(awaitingMask()),(unsigned long)failures[0],(unsigned long)failures[1],lastFailure,state(h,0),state(h,1));
  }
  void telemetry(suelo::lanproto::Sample& s,const suphealth::Monitor& h)const{
   auto tenth=[](float v)->int32_t{return isfinite(v)?int32_t(lroundf(v*10)):suelo::lanproto::MISSING;};
@@ -94,7 +96,7 @@ public:
   char tBuf[20],rhBuf[20],dewBuf[20],inBuf[20],s60Buf[20],s120Buf[20],deltaBuf[20],socBuf[20],solarBuf[20],loadBuf[20];
   const float inlet=value(earth.readings[3]),outlet=value(earth.readings[5]);
   const char* scheduleMode=mode<0?"OFF":mode==3?"AUTO":"FIXED";
-  const char* why=mode<0?"Disabled":mode==3&&!sim?"No PMON data (simulation off)":mode==3&&!limitsSet?"Limits unset":pending?"Waiting for AWG requests":awaitingMask()?"Awaiting AWG confirmation":"Requests sent";
+  const char* why=mode<0?"Disabled":mode==3&&!sim?"Live automatic scheduling not commissioned":mode==3&&!limitsSet?"Limits unset":pending?"Waiting for AWG requests":awaitingMask()?"Awaiting AWG confirmation":"Requests sent";
   out.printf("PLENUM\nTemperature: %s C | RH: %s %% | Dew point: %s C\n",
        reading(t,tBuf,sizeof tBuf),reading(rh,rhBuf,sizeof rhBuf),reading(dew,dewBuf,sizeof dewBuf));
   out.printf("EARTH TUBES\nInlet: %s C | 60 ft: %s C | 120 ft: %s C | Delta (in - 120 ft): %s C\n",
@@ -104,8 +106,8 @@ public:
        fanOK?(fan.duty()?"ON":"OFF"):"UNAVAILABLE");
   if(fanOK)out.printf("Fan PWM duty: %u %%\n",fan.duty());
   out.printf("POWER\nSource: %s | SOC: %s %% | Solar: %s W | Load: %s W\n",
-       sim?"SIMULATED":"N/A (PMON unavailable)",reading(sim?soc:NAN,socBuf,sizeof socBuf),
-       reading(sim?solar:NAN,solarBuf,sizeof solarBuf),reading(sim?load:NAN,loadBuf,sizeof loadBuf));
+       sim?"SIMULATED":pmon.fresh(millis())?"PMON":"N/A (PMON unavailable)",reading(soc,socBuf,sizeof socBuf),
+       reading(solar,solarBuf,sizeof solarBuf),reading(load,loadBuf,sizeof loadBuf));
   out.printf("SCHEDULING\nMode: %s | Desired: %u AWGs | Selected: %u | Pending requests: %u | Awaiting confirmation: %u\nReason: %s\n",
        scheduleMode,desired,unsigned(bool(plan&1)+bool(plan&2)),unsigned(bool(pending&1)+bool(pending&2)),unsigned(bool(awaitingMask()&1)+bool(awaitingMask()&2)),why);
   out.printf("AWG1: %s | AWG2: %s\n",state(h,0),state(h,1));
@@ -132,6 +134,8 @@ public:
  }
  void report(const suphealth::Monitor& h,Print& out=Serial)const{char b[480];fields(b,sizeof b,h);out.println(b);}
  bool command(const String& s,const suphealth::Monitor& h,Print& out=Serial){
+  if(s=="pmon status"){pmon.status(out);return true;}
+  if(s.startsWith("pmon peer ")){char ip[16],key[65],extra;bool ok=sscanf(s.c_str(),"pmon peer %15s %64s %c",ip,key,&extra)==2&&pmon.configure(ip,key);memset(key,0,sizeof key);out.println(ok?"PMON peer saved; key hidden":"PMON peer rejected");return true;}
   if(s=="fan status"||s=="sensors status"||s=="schedule status"||s=="sd status"){report(h,out);return true;}
   if(s=="sensors inventory"){earth.printInventory(out);return true;}
   if(s.startsWith("fan duty ")){unsigned n;char extra;if(sscanf(s.c_str(),"fan duty %u %c",&n,&extra)==1&&(n==0||(n>=50&&n<=100)))out.println(duty(n)?"FAN OK":"FAN FAILED");else out.println("FAN_REJECT use 0 or 50..100");return true;}
@@ -220,8 +224,8 @@ public:
   if(fanOK)v[8]=fan.duty();
   for(int i=0;i<2;i++)if(h.fresh(i,now))v[9+i]=static_cast<unsigned>(h.t[i].production);
   v[11]=mode;v[12]=desired;v[13]=plan;
-  if(sim){v[14]=soc;v[15]=solar;v[16]=load;}
-  v[17]=sim?1:0;v[18]=failures[0];v[19]=failures[1];v[20]=pending;v[21]=awaitingMask();v[22]=fanOK?1:0;
+  if(sim||pmon.fresh(now)){v[14]=soc;v[15]=solar;v[16]=load;}
+  v[17]=sim?1:pmon.fresh(now)?2:0;v[18]=failures[0];v[19]=failures[1];v[20]=pending;v[21]=awaitingMask();v[22]=fanOK?1:0;
   if(!cloud.enqueue(row))Serial.println("SUP1 telemetry sample not queued");
  }
 };

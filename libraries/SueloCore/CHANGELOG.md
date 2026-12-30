@@ -1,3 +1,6 @@
+## 0.10.14 — PMON local telemetry and shared journal
+- Extend existing read-only LAN responder for PMON with independently keyed HMI/SUP peers, full versus partial solar validity and provisional inverter power. PMON journal uses the existing 23-value v3 envelope and a separate CSV header; AWG/SUP schemas unchanged. Source candidate only.
+
 ## 0.10.13 — PMON initial network integration
 - Permit PMON as a device target of existing MQTT and authenticated on-demand OTA services. Existing AWG identities and behavior unchanged; PMON source candidate only, no field or publication approval.
 

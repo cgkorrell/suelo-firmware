@@ -28,23 +28,24 @@ class AwgLanService {
  if(ok){stop(q);q.configured=j.op==1;q.accepted=q.rejected=0;memset(q.key,0,sizeof q.key);if(q.configured){q.ip=IPAddress(j.bytes[0],j.bytes[1],j.bytes[2],j.bytes[3]);memcpy(q.key,j.bytes+4,32);}}
  Serial.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN_CONFIG peer=%s result=%s\n",id,version,(unsigned long)build,name(j.peer),ok?"SAVED":"FAILED");}
  void service(unsigned d,const lanproto::Sample& s,uint32_t now){auto& q=peers[d];if((d==0&&!strcmp(id,"SUP1"))||!q.configured||WiFi.status()!=WL_CONNECTED){stop(q);return;}
- const uint16_t own=d?42200:42100, remote=d?42201:42101;
+ const uint16_t own=d?42200:42100, remote=d?42201:!strcmp(id,"PMON")?42102:42101;
  if(!q.bound){if(q.tried&&uint32_t(now-q.lastBind)<5000)return;q.tried=true;q.lastBind=now;q.bound=q.udp.begin(own)!=0;if(!q.bound)return;}
  int n=q.udp.parsePacket();if(n<=0)return;auto ip=q.udp.remoteIP();uint16_t port=q.udp.remotePort();char packet[200],nonce[33];int r=q.udp.read((uint8_t*)packet,sizeof packet);
  if(n!=r){q.rejected++;q.udp.stop();q.bound=false;q.lastBind=now;return;}
  if(r<=0||!(ip==q.ip)||port!=remote){q.rejected++;return;}
  if(!d&&r>8&&!memcmp(packet,"SUPH1 C ",8)){
+  if(!strcmp(id,"PMON")){q.rejected++;return;}
   if(!lanproto::fresh(s,now)){q.rejected++;return;}
   auto request=q.command.consume(packet,size_t(r),id,boot,q.key,now);
   if(request==lanproto::Request::NONE||!requests){q.rejected++;return;}
   QueuedRequest job{request,now};if(xQueueSend(requests,&job,0)!=pdPASS)q.rejected++;return;
  }
- if(!lanproto::challenge(packet,size_t(r),d?"HMIT1":"SUPH1",id,nonce)){q.rejected++;return;}
+ if(!lanproto::challenge(packet,size_t(r),(d||!strcmp(id,"PMON"))?"HMIT1":"SUPH1",id,nonce)){q.rejected++;return;}
  if(!lanproto::fresh(s,now))return; // Do not mask a stalled controller loop.
  char body[512],out[600];uint32_t up=uint32_t(esp_timer_get_time()/1000000);
- bool ok=d?lanproto::hmiBody(body,sizeof body,id,nonce,version,build,up,s,now):lanproto::healthBody(body,sizeof body,id,nonce,boot,up,s,now);
+ bool ok=(d||!strcmp(id,"PMON"))?lanproto::hmiBody(body,sizeof body,id,nonce,version,build,up,s,now):lanproto::healthBody(body,sizeof body,id,nonce,boot,up,s,now);
  if(!ok||!lanproto::sign(q.key,body,out,sizeof out)){q.rejected++;return;}
- size_t bytes=strlen(out);if(q.udp.beginPacket(ip,port)&&q.udp.write((const uint8_t*)out,bytes)==bytes&&q.udp.endPacket()){q.accepted++;if(!d)q.command.issue(nonce,now,up);}
+ size_t bytes=strlen(out);if(q.udp.beginPacket(ip,port)&&q.udp.write((const uint8_t*)out,bytes)==bytes&&q.udp.endPacket()){q.accepted++;if(!d&&strcmp(id,"PMON"))q.command.issue(nonce,now,up);}
  }
  void run(){load();lanproto::Sample s{};for(;;){Job j{};if(xQueueReceive(jobs,&j,0)==pdPASS){apply(j);memset(&j,0,sizeof j);}xQueuePeek(samples,&s,0);uint32_t now=millis();Info info[2]{};for(unsigned d=0;d<2;d++){service(d,s,now);auto& q=peers[d];info[d].configured=q.configured;info[d].bound=q.bound;for(int i=0;i<4;i++)info[d].ip[i]=q.ip[i];info[d].accepted=q.accepted;info[d].rejected=q.rejected;}xQueueOverwrite(infos,&info);vTaskDelay(pdMS_TO_TICKS(25));}}
 public:
