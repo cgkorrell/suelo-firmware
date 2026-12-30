@@ -64,7 +64,13 @@ function validV3Row_(r,device) {
 function validSupRow_(r){
   return validV3Row_(r,'SUP1')&&[r[12],r[13]].every(v=>v===null||(Number.isInteger(v)&&v>=0&&v<SUP_STATES.length))&&[-1,0,1,2,3].includes(r[14])&&[0,1,2].includes(r[15])&&[0,1,2,3].includes(r[16])&&[0,1,2].includes(r[20]);
 }
-function validPmonRow_(r){return validV3Row_(r,'PMON')&&[0,1].includes(r[3])&&[0,1].includes(r[7])&&[r[13],r[18],r[21]].every(x=>x===null||(x>=0&&x<=100))&&(r[25]===null||(r[3]===1&&r[7]===1));}
+function validPmonRow_(r){
+  if(!validV3Row_(r,'PMON')||![0,1].includes(r[3])||![0,1].includes(r[7]))return false;
+  if(![r[13],r[18],r[21]].every(x=>x===null||(x>=0&&x<=100)))return false;
+  if(r[3]===0&&!r.slice(4,7).every(x=>x===null))return false;
+  if(r[7]===0&&!r.slice(8,11).every(x=>x===null))return false;
+  return r[25]===null||(r[3]===1&&r[7]===1&&r[5]!==null&&r[9]!==null&&r[25]===r[5]+r[9]);
+}
 function pmonRow_(r,received){const ids=r[0].split('-'),delay=r[1]?Math.round((Date.parse(received)-Date.parse(r[1]))/1000):'';return r.slice(0,26).map(x=>x===null?'':x).concat([r[28],r[29],ids[1],Number(ids[2]),TIME_QUALITY[r[30]],received,delay]);}
 function supRow_(r,received){
   const ids=r[0].split('-'),v=r.slice(3,26).map(x=>x===null?'':x);

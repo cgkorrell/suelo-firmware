@@ -50,5 +50,16 @@ int main(){
  s.fault=false;s.supCountsValid=true;s.supResets[1]=10;s.supHealth[0]=0;s.supHealth[1]=3;s.supAge[1]=6934;
  char sup[512];assert(hmiBody(sup,sizeof sup,"SUP1",nonce,"0.6.0",60001,10,s,101));assert(!strstr(sup,"token=")&&!strstr(sup,"RESTART_SAFE"));data=strstr(sup,"device=");assert(hmi::parse(0,data,strlen(data),101,h));assert(!strcmp(h.state,"DISARMED")&&h.hb[0]==0&&h.hb[1]==3&&h.watchdog==0&&h.resets[1]==10);assert(sign(key,sup,out,sizeof out));assert(hmi::hmac(key,sup,tag)&&!strcmp(strrchr(out,' ')+1,tag));assert(!hmiBody(sup,sizeof sup,"SUP1",nonce,"0.6.0",60001,10,s,4000));
  s.supCountsValid=false;assert(hmiBody(sup,sizeof sup,"SUP1",nonce,"0.6.0",60001,10,s,101));data=strstr(sup,"device=");assert(hmi::parse(0,data,strlen(data),101,h)&&!h.resetValid[0]&&!h.resetValid[1]);
+ Sample power{};power.valid=true;power.equipmentKnown=true;power.at=100;power.displayState="OK";
+ power.solarW=684;power.knownSolarW=684;power.solarComplete=true;power.loadW=18;power.loadProvisional=true;
+ assert(hmiBody(body,sizeof body,"PMON",nonce,"0.1.2",10201,10,power,101));data=strstr(body,"device=");
+ assert(hmi::parse(3,data,strlen(data),101,h)&&h.solarW==684&&h.loadW==18&&h.soc10==INT32_MIN);
+ assert(strstr(body,"solar_complete=1")&&strstr(body,"load_provisional=1"));
+ power.solarW=MISSING;power.solarComplete=false;power.loadW=0;
+ assert(hmiBody(body,sizeof body,"PMON",nonce,"0.1.2",10201,10,power,101));data=strstr(body,"device=");
+ assert(hmi::parse(3,data,strlen(data),101,h)&&h.solarW==INT32_MIN&&h.loadW==0);
+ assert(strstr(body,"known_solar_w=684")&&strstr(body,"solar_complete=0"));
+ assert(hmiBody(body,sizeof body,"PMON",nonce,"0.1.2",10201,10,power,4000));data=strstr(body,"device=");
+ assert(hmi::parse(3,data,strlen(data),4000,h)&&h.loadW==INT32_MIN&&h.solarW==INT32_MIN);
  std::cout<<"PASS AWG2 real protocol encoding: SUP1 authenticated parser, HMI1 parser, missing metrics, stale state, invalid queries; no RESTART_SAFE path\n";
 }

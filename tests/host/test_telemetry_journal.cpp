@@ -51,5 +51,11 @@ int main(){
  std::string supText(supFile.begin(),supFile.end());assert(supText.find("record_id,utc,uptime_ms,plenum_c,plenum_rh,")==0);
  assert(sup.readBatch(batch)==0&&batch.count==1&&batch.rows[0].values[8]==50);assert(sup.acknowledge(batch)==0);
  assert(sup.readBatch(batch)==0&&batch.count==0);
+ TelemetryJournal pmon;assert(pmon.begin("PMON"));auto power=row(1);strcpy(power.recordId,"PMON-0123456789abcdef-1");strcpy(power.firmware,"0.1.2");power.build=10201;
+ for(float& v:power.values)v=NAN;power.values[0]=1;power.values[2]=0;power.values[4]=0;power.values[10]=69.61f;power.values[21]=0;
+ assert(pmon.append(power)==0);const auto& pmFile=SD.files["/SUELO_PMON_J1_000001.csv"];
+ std::string pmText(pmFile.begin(),pmFile.end());assert(pmText.find("record_id,utc,uptime_ms,se_online,se_pv_v,se_pv_w,")==0);
+ assert(pmon.readBatch(batch)==0&&batch.count==1&&batch.rows[0].values[2]==0&&std::isnan(batch.rows[0].values[6])&&batch.rows[0].values[10]==power.values[10]);
+ assert(pmon.acknowledge(batch)==0&&pmon.readBatch(batch)==0&&batch.count==0);
  puts("PASS journal: CRC, round trip, 64-bit uptime, unknown UTC, day rotation, immutable IDs/provenance, retry, torn checkpoints, partial tails, corrupt row detection");
 }

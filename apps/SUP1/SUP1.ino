@@ -433,6 +433,7 @@ void help() {
   console.println("health awg1/awg2 IP KEY | health clear awg1/awg2 | health status | memory");
   console.println("fan duty 0/50..100 | fan status | sensors status | sensors inventory | sd on/off/status");
   console.println("sheets status | url URL | key KEY | save | on | off | sync status | sync now");
+  console.println("pmon peer IP KEY | pmon status (read-only power telemetry)");
   console.println("schedule off/0/1/2/auto/status | schedule limits MIN_C MIN_RH SOC1 SOC2 SOLAR1_W SOLAR2_W | schedule sim SOC SOLAR_W LOAD_W | schedule sim off");
   console.println("MQTT topic suelo/rancho/sup1/cmd: same commands as USB, no tokens; replies /response, diagnostics /diag. Never retain commands.");
 }

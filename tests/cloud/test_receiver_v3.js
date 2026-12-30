@@ -56,3 +56,23 @@ assert.equal(post({...supBase,v:2}),'ERR:schema');
 let invalidSup=sup.slice();invalidSup[12]=99;
 assert.equal(post({...supBase,rows:[invalidSup]}),'ERR:schema');
 console.log('PASS SUP1 separate schema, missing sensor/power, states and deduplication');
+
+// PMON v5 shares the durable v3 transport but has its own PowerMonitor tab.
+// Zero solar power is a valid sample; missing array and bank measurements stay blank.
+const pv=Array(23).fill(null);
+pv[0]=1;pv[1]=180;pv[2]=0;pv[3]=0;pv[4]=0;
+pv[8]=52.5;pv[9]=2.4;pv[10]=69.61;pv[11]=67;pv[12]=96.25;pv[21]=0;
+const power=['PMON-0123456789abcdef-1','2026-12-30T18:00:00Z',123456,...pv,0,0,'0.1.2',10201,1];
+const powerBase={v:3,key,device:'PMON',rows:[power]};
+assert.equal(power.length,31);assert.equal(post(powerBase),'OK:'+power[0]+':1');
+assert.equal(tables.PowerMonitor.data[0].length,33);
+assert.equal(tables.PowerMonitor.data[1][5],0);assert.equal(tables.PowerMonitor.data[1][9],'');
+assert.equal(tables.PowerMonitor.data[1][13],69.61);assert.equal(tables.PowerMonitor.data[1][21],'');
+assert.equal(tables.PowerMonitor.data[1][24],0);assert.equal(tables.PowerMonitor.data[1][25],'');
+assert.equal(post(powerBase),'OK:'+power[0]+':1');assert.equal(tables.PowerMonitor.data.length,2);
+const badPower=power.slice();badPower[25]=0;assert.equal(post({...powerBase,rows:[badPower]}),'ERR:schema');
+const both=power.slice();both[0]='PMON-0123456789abcdef-2';both[7]=1;both[8]=190;both[9]=684;both[10]=10;both[25]=684;
+assert.equal(post({...powerBase,rows:[both]}),'OK:'+both[0]+':1');
+assert.equal(tables.PowerMonitor.data[2][25],684);
+assert.equal(post({...powerBase,v:2}),'ERR:schema');
+console.log('PASS PMON separate schema, missing/zero distinction, complete solar, idempotent ACK, legacy compatibility');
