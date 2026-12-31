@@ -1,5 +1,7 @@
 /*
   SUELO Resiliente — Dual Victron + Zetawale, persistent microSD queue
+  Firmware: 0.1.4 | Build: 10401 | 2026-12-30
+  Version reference: PmonVersion.h (authoritative; keep this comment synchronized).
   Arduino IDE; target: classic ESP32 DevKit (ESP32-D0WD-V3)
 
   UART1 RX GPIO26 -> ADuM1201 isolated output (southeast MPPT)
