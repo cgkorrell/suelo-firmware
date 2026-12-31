@@ -1,3 +1,6 @@
+## 0.10.16 — non-latching extended AWG defrost
+- Continue passive defrost past the advisory max_defrost_s threshold with confirmed compressor inhibition; retain existing thaw qualification, drainage, native restart permission, stop handling and genuine equipment faults. Report extended defrost in existing auto status. AWG source candidate; compile and field verification pending.
+
 ## 0.10.15 — SUP1 field SD and sensor correction
 - SUP1 only: defer OTA stacks until explicitly requested; retry SD initialization once after releasing MQTT TLS if ordinary mount fails, retain that policy until reboot only after successful recovery; expose full SD diagnostics. Other callers retain existing SD policy. Finish SHT measurement before potentially blocking MQTT calls; validity rules unchanged. No wiring, schema, receiver, relay or scheduler change. Source candidate pending compile and field verification.
 

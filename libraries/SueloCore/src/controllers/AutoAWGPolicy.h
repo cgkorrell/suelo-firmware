@@ -227,16 +227,16 @@ public:
     }
     if(state==DEFROST){
       // Preserve inhibition throughout thaw and drain. No release in this state.
+      // A long passive thaw is environmental, not a latched equipment fault.
+      // maxDefrostMs is retained as an advisory diagnostic threshold.
       if(drainage==THAW_DRAIN){
         if(i.relay||!i.inhibited){trip(INHIBIT_TIMEOUT,now);return {};}
-        if(now-entered>=cfg.maxDefrostMs){trip(DEFROST_TIMEOUT,now);return {};}
         desiredFan=0;
         if(drainDone(now,i,thawDrainMs)){transition(WAIT,now);offConfirmed=true;desiredFan=2;return {};}
         return drainAction(i);
       }
       desiredFan=2;
       if(i.relay||!i.inhibited){resetCondition();if(now-entered>=15000){trip(INHIBIT_TIMEOUT,now);return {};}return i.busy?Output{}:Output{INHIBIT,2};}
-      if(now-entered>=cfg.maxDefrostMs){trip(DEFROST_TIMEOUT,now);return {};}
       if(!offConfirmed){offConfirmed=true;offSince=now;}
       if(condition(now,i.evap>cfg.thawC&&i.fan==2&&!i.busy,cfg.thawMs)&&nativeRestartReady(now,i)){startDrain(THAW_DRAIN,now);desiredFan=0;return drainAction(i);}
       return i.busy||i.lockout||i.fan==2?Output{}:Output{SET_FAN,2};
