@@ -1,3 +1,6 @@
+## 0.10.17 — explicit AWG fault reboot
+- Permit operator reboot in a latched fault, including TX muted, when fresh native status confirms compressor OFF and standby/inhibition with no command in flight. Remove weighing and pending manifest checks as normal reboot vetoes; retain production transition, active OTA/boot validation and native equipment checks. Supersedes unpublished AWG 81701 candidate from Core 0.10.16. No other device release requested.
+
 ## 0.10.16 — non-latching extended AWG defrost
 - Continue passive defrost past the advisory max_defrost_s threshold with confirmed compressor inhibition; retain existing thaw qualification, drainage, native restart permission, stop handling and genuine equipment faults. Report extended defrost in existing auto status. AWG source candidate; compile and field verification pending.
 

@@ -138,6 +138,8 @@ public:
   }
   bool verifyingNative()const{return nativeVerify.kind&&!nativeVerify.confirmed;}
   void stop(uint32_t now){if(owned()&&state!=FAULT&&state!=STOPPING)transition(STOPPING,now);}
+  // Explicit operator reboot may recover a fault without sending native commands.
+  bool faultRebootSafe(const Input& i)const{return state==FAULT&&i.valid&&!i.busy&&!i.relay&&(!i.power||i.inhibited);}
   bool leaveFault(const Input& i,uint32_t now=0){if(state!=FAULT||muted||!i.valid||i.busy||i.relay||(i.power&&!i.inhibited))return false;transition(MANUAL,now);fault=NONE;return true;}
   bool mayRearmFaultFan(uint32_t now,const Input& i,uint32_t statusAgeMs)const{
     return state==FAULT&&!muted&&i.valid&&i.power&&i.inhibited&&!i.relay&&!i.armed&&!i.busy&&!i.lockout&&i.fan>=0&&i.fan<2&&now-entered>=4000&&statusAgeMs<1000;

@@ -620,11 +620,15 @@ private:
   }
   bool calibrationAllowed(){return !startPowerPending&&!stopPending&&!control.owned()&&!autoEnablePending&&!maintenance&&!bootPending&&standbyIdle();}
   bool requestReboot(bool isolated=false){
-    // Explicit reboot does not depend on the SD reader or volatile sample queue.
-    // Keep existing native equipment-state checks for a standalone reboot.
-    if(startPowerPending||stopPending||control.owned()||autoEnablePending||maintenance||bootPending||otaRequestPending||hx.busy()||!(isolated?benchProvisionAllowed():safeOta())){
-      console.println("REBOOT rejected: native equipment state not ready");return false;
-    }
+    // Explicit reboot is independent of telemetry, weighing and manifest checks.
+    if(maintenance||bootPending){console.println("REBOOT rejected: OTA installation or boot validation active");return false;}
+    if(startPowerPending||stopPending||autoEnablePending){console.println("REBOOT rejected: production transition active");return false;}
+    // Fault recovery requires fresh confirmed native shutdown, even with TX muted.
+    // Normal reboot retains the existing manual/bench and native-state checks.
+    const bool safe=isolated?benchProvisionAllowed():
+      control.state==AutoAWGPolicy::FAULT?control.faultRebootSafe(controlInput()):
+      !control.owned()&&safeOta();
+    if(!safe){console.println("REBOOT rejected: stop production and confirm native standby/inhibit; fault requires fresh status");return false;}
     console.println("REBOOT accepted; unsaved RAM telemetry may be lost");
     ESP.restart();return true;
   }
