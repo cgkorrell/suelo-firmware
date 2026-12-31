@@ -97,7 +97,7 @@ public:
   char tBuf[20],rhBuf[20],dewBuf[20],inBuf[20],s60Buf[20],s120Buf[20],deltaBuf[20],socBuf[20],solarBuf[20],loadBuf[20];
   const float inlet=value(earth.readings[3]),outlet=value(earth.readings[5]);
   const char* scheduleMode=mode<0?"OFF":mode==3?"AUTO":"FIXED";
-  const char* why=mode<0?"Disabled":mode==3&&!sim?"Live automatic scheduling not commissioned":mode==3&&!limitsSet?"Limits unset":pending?"Waiting for AWG requests":awaitingMask()?"Awaiting AWG confirmation":"Requests sent";
+  const char* why=mode<0?"Disabled":mode==3&&!sim&&!pmon.fresh(millis())?"PMON unavailable":mode==3&&!limitsSet?"Limits unset":pending?"Waiting for AWG requests":awaitingMask()?"Awaiting AWG confirmation":"Requests sent";
   out.printf("PLENUM\nTemperature: %s C | RH: %s %% | Dew point: %s C\n",
        reading(t,tBuf,sizeof tBuf),reading(rh,rhBuf,sizeof rhBuf),reading(dew,dewBuf,sizeof dewBuf));
   out.printf("EARTH TUBES\nInlet: %s C | 60 ft: %s C | 120 ft: %s C | Delta (in - 120 ft): %s C\n",
@@ -181,7 +181,7 @@ public:
   if(mode<0)return;
   uint32_t now=millis();
   const unsigned previousDesired=desired;
-  desired=mode==3?demand(limitsSet&&sim&&plenum.temperature.fresh(10000)&&plenum.humidity.fresh(10000),plenum.temperature.value,plenum.humidity.value,soc,solar,minT,minRH,soc1,soc2,solar1,solar2):unsigned(mode);
+  desired=mode==3?demand(limitsSet&&(sim||pmon.fresh(now))&&plenum.temperature.fresh(10000)&&plenum.humidity.fresh(10000),plenum.temperature.value,plenum.humidity.value,soc,solar,minT,minRH,soc1,soc2,solar1,solar2):unsigned(mode);
   uint8_t available=0;for(int i=0;i<2;i++)if(h.fresh(i,now)&&eligible(h.t[i].production))available|=1u<<i;
   uint8_t next=select(desired,available,plan,h.t[0].operatingSeconds,h.t[1].operatingSeconds);
   pending=updatePending(pending,plan,next,available,previousDesired,desired);plan=next;
