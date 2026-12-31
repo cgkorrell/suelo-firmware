@@ -28,6 +28,7 @@
 #include <time.h>
 #include "ZetawaleProbe.h"
 #include "EP48100Monitor.h"  // Includes EP48100Pace.h
+#include "PmonSoc.h"
 
 #include <SueloCore.h>
 #include <services/ConnectivityService.h>
@@ -296,19 +297,22 @@ static bool setBmsPeer(uint8_t address) {
   bool ok=battery.setPeer(address);xSemaphoreGive(batteryMutex);
   if(ok){Preferences p;ok=p.begin("pmonfield",false);if(ok){ok=p.putUChar("bms_peer",address)==1;p.end();}}return ok;
 }
-static bool bmsUsable(const ep48100::Telemetry& t,uint32_t now) {
-  return t.linkState(now)==ep48100::LinkState::Online &&
-    t.analog.cellCount==16 && t.analog.fullCentiAh>0 &&
-    t.analog.remainingCentiAh<=t.analog.fullCentiAh;
+static pmon::BankEstimate bankEstimate(const BatteryPair& p,uint32_t now) {
+  return pmon::estimate(p.first.analog,p.first.analogFresh(now),
+                        p.second.analog,p.second.analogFresh(now));
+}
+static bool bmsCurrentUsable(const ep48100::Telemetry& t,uint32_t now) {
+  return t.analogFresh(now)&&t.analog.valid&&t.analog.cellCount==16;
 }
 static void formatBmsPair(char* out,size_t cap,const BatteryPair& p,uint32_t now) {
-  char one[24]="N/A",two[24]="N/A",bank[100]="UNAVAILABLE (need two fresh valid peers)";
+  char one[24]="N/A",two[24]="N/A",bank[150]="UNAVAILABLE (no fresh usable SOC)";
   if(p.first.analogFresh(now)&&p.first.analog.fullCentiAh)snprintf(one,sizeof one,"%.2f",p.first.analog.socPct());
   if(p.second.analogFresh(now)&&p.second.analog.fullCentiAh)snprintf(two,sizeof two,"%.2f",p.second.analog.socPct());
-  if(bmsUsable(p.first,now)&&bmsUsable(p.second,now)) {
+  const auto est=bankEstimate(p,now);
+  if(est.peers)snprintf(bank,sizeof bank,"SOC=%.2f%% source=%s capped=%d",est.soc,pmon::source(est),int(est.capped));
+  if(bmsCurrentUsable(p.first,now)&&bmsCurrentUsable(p.second,now)){
     const auto& a=p.first.analog;const auto& b=p.second.analog;
-    const float remain=a.remainingAh()+b.remainingAh(), full=a.fullAh()+b.fullAh();
-    snprintf(bank,sizeof bank,"SOC=%.2f%% I=%+.2fA P=%+.1fW Ah=%.2f/%.2f (candidate)",100.0f*remain/full,a.currentA()+b.currentA(),a.powerW()+b.powerW(),remain,full);
+    size_t n=strlen(bank);snprintf(bank+n,sizeof bank-n," I=%+.2fA P=%+.1fW",a.currentA()+b.currentA(),a.powerW()+b.powerW());
   }
   char found[64]="";size_t used=0;
   for(uint8_t a=1;a<=15;++a)if(p.found&(1u<<a)) {
@@ -352,6 +356,7 @@ struct FieldPower {
   VictronData se,sw;
   BatteryPair pair{};
   bool seOk=false,swOk=false,gotPair=false;
+  pmon::BankEstimate bank;
   SueloZetawale::Reading inv{};
 };
 static FieldPower fieldPower(uint32_t now) {
@@ -369,15 +374,18 @@ static FieldPower fieldPower(uint32_t now) {
   if(p.gotPair){
     for(unsigned i=0;i<2;i++){
       const auto& t=i?p.pair.second:p.pair.first;
-      if(!t.analogFresh(now)||!t.analog.fullCentiAh||t.analog.remainingCentiAh>t.analog.fullCentiAh)continue;
+      if(!bmsCurrentUsable(t,now))continue;
       unsigned k=8+5*i;const auto& a=t.analog;
-      v[k]=a.voltageV();v[k+1]=a.currentA();v[k+2]=a.socPct();v[k+3]=a.remainingAh();v[k+4]=a.fullAh();
+      v[k]=a.voltageV();v[k+1]=a.currentA();
+      if(a.fullCentiAh){v[k+3]=a.remainingAh();v[k+4]=a.fullAh();}
+      if(pmon::usableSoc(a,true))v[k+2]=pmon::boundedSoc(a);
     }
-    if(bmsUsable(p.pair.first,now)&&bmsUsable(p.pair.second,now)){
+    p.bank=bankEstimate(p.pair,now);
+    if(p.bank.peers){v[18]=p.bank.soc;p.lan.soc10=lroundf(v[18]*10);}
+    // Do not extrapolate single-pack current or power to the full bank.
+    if(bmsCurrentUsable(p.pair.first,now)&&bmsCurrentUsable(p.pair.second,now)){
       const auto& a=p.pair.first.analog;const auto& b=p.pair.second.analog;
-      v[18]=100.0f*(a.remainingAh()+b.remainingAh())/(a.fullAh()+b.fullAh());
       v[19]=a.currentA()+b.currentA();v[20]=a.powerW()+b.powerW();
-      p.lan.soc10=lroundf(v[18]*10);
     }
   }
   p.inv=SueloZetawale::latestReading();
@@ -405,7 +413,7 @@ static void fieldDiag() {
   if(p.gotPair)for(unsigned i=0;i<2;i++){const auto& t=i?p.pair.second:p.pair.first;const auto& a=t.analog;bool ok=t.analogFresh(now);
     out.printf("BMS addr=%u %s v=%.3f a=%.2f w=%.1f soc=%.2f remaining_ah=%.2f full_ah=%.2f cycles=%d cell_delta_mv=%d age_ms=%lu errors=%lu\n",i?p.pair.peer:1,ep48100::linkText(t.linkState(now)),ok?a.voltageV():NAN,ok?a.currentA():NAN,ok?a.powerW():NAN,ok&&a.fullCentiAh?a.socPct():NAN,ok?a.remainingAh():NAN,ok?a.fullAh():NAN,ok?int(a.cycles):-1,ok?int(a.imbalanceMv()):-1,(unsigned long)(t.lastSuccessfulReadMs?now-t.lastSuccessfulReadMs:UINT32_MAX),(unsigned long)t.errors);}
   auto& v=p.row.values;
-  out.printf("BANK soc=%.2f current_a=%.2f power_w=%.1f known_solar_w=%.1f complete=%d\n",v[18],v[19],v[20],p.lan.knownSolarW==suelo::lanproto::MISSING?NAN:float(p.lan.knownSolarW),p.lan.solarComplete);
+  out.printf("BANK soc=%.2f source=%s soc_capped=%d current_a=%.2f power_w=%.1f known_solar_w=%.1f complete=%d\n",v[18],pmon::source(p.bank),int(p.bank.capped),v[19],v[20],p.lan.knownSolarW==suelo::lanproto::MISSING?NAN:float(p.lan.knownSolarW),p.lan.solarComplete);
   auto stats=SueloZetawale::latestStats();
   out.printf("INVERTER online=%d dc_v=%.2f ac_v=%u ac_w=%.1f calibration=PROVISIONAL age_ms=%lu good=%lu bad=%lu SD_ready=%d cloud_ready=%d OTA_ready=%d\n",p.inv.available&&p.inv.fresh,p.inv.fresh?p.inv.dcVolts:NAN,p.inv.fresh?unsigned(p.inv.acVolts):0,v[21],(unsigned long)p.inv.ageMs,(unsigned long)stats.goodFrames,(unsigned long)stats.badFrames,sdReady,cloudReady,otaReady);
   const auto* running=esp_ota_get_running_partition();const auto* next=esp_ota_get_next_update_partition(nullptr);
@@ -443,7 +451,7 @@ static void makePmonStatus(char* out,size_t cap) {
   if(isfinite(v[10]))snprintf(one,sizeof one,"%.2f",v[10]);
   if(isfinite(v[18]))snprintf(bank,sizeof bank,"%.2f",v[18]);
   if(isfinite(v[21]))snprintf(load,sizeof load,"%.1f",v[21]);
-  snprintf(out,cap,"DEVICE=PMON VERSION=%s BUILD=%lu\nSE pv_w=%s SW pv_w=%s\nsolar_w=%s known_solar_w=%s complete=%d\nBMS1 soc_pct=%s bank_soc_pct=%s\ninverter_ac_w=%s (provisional)\nSD ready=%d ok=%d IP=%s OTA ready=%d",VERSION,(unsigned long)BUILD,a,b,total,known,p.lan.solarComplete,one,bank,load,int(sdReady),int(fieldSd.healthy()),net.connected()?WiFi.localIP().toString().c_str():"UNAVAILABLE",int(otaReady));
+  snprintf(out,cap,"DEVICE=PMON VERSION=%s BUILD=%lu\nSE pv_w=%s SW pv_w=%s\nsolar_w=%s known_solar_w=%s complete=%d\nBMS1 soc_pct=%s bank_soc_pct=%s soc_source=%s soc_capped=%d\ninverter_ac_w=%s (provisional)\nSD ready=%d ok=%d IP=%s OTA ready=%d",VERSION,(unsigned long)BUILD,a,b,total,known,p.lan.solarComplete,one,bank,pmon::source(p.bank),int(p.bank.capped),load,int(sdReady),int(fieldSd.healthy()),net.connected()?WiFi.localIP().toString().c_str():"UNAVAILABLE",int(otaReady));
 }
 static void pmonReply(const char* s,bool diag=false) {Serial.println(s);mqtt.reply(s,diag);}
 static void pmonOtaStatus(){

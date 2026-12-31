@@ -103,6 +103,12 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sd_stubs -Ilibraries/SueloCore/src tests/host/test_telemetry_journal.cpp libraries/SueloCore/src/services/TelemetryJournal.cpp -o /tmp/journal-test
           /tmp/journal-test
 
+      - name: Test PMON SOC policy
+        if: matrix.app == 'PMON'
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_pmon_soc.cpp -o /tmp/pmon-soc-test
+          /tmp/pmon-soc-test
+
       - name: Test cloud journal worker flow (deterministic mocks)
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Wno-misleading-indentation -Itests/host/cloud_stubs -Itests/host/sd_stubs -Ilibraries/SueloCore/src tests/host/test_cloud_journal_flow.cpp libraries/SueloCore/src/services/GoogleSheetsService.cpp libraries/SueloCore/src/services/TelemetryJournal.cpp -o /tmp/cloud-flow-test
