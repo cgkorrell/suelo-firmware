@@ -1,4 +1,4 @@
-// SUELO telemetry receiver v5 (AWG v1/v2/v3 compatible; SUP1 uses v3 envelope). Install in a spreadsheet-bound Apps Script project.
+// SUELO telemetry receiver v6 (AWG v1/v2/v3 compatible; SUP1 uses v3 envelope). Install in a spreadsheet-bound Apps Script project.
 const LEGACY_HEADERS = ['record_id','utc','uptime_ms','sht_inlet_c','sht_inlet_rh','sht_outlet_c','sht_outlet_rh','inlet_dew_point_c','evap_inlet_c','comp_outlet_c','earth_tube_outlet_c','earth_tube_inlet_c','earth_tube_60_c','earth_tube_120_c','hx_raw','hx_grams','zaf_power','zaf_relay_reported','zaf_inhibit','zaf_lockout','zaf_permission','zaf_fan_code','zaf_status_age_ms','external_pwm_duty','free_heap_bytes','min_heap_bytes'];
 const V2_HEADERS = LEGACY_HEADERS.concat(['firmware_version','firmware_build','system_state','ota_state']);
 const HEADERS = V2_HEADERS.concat(['boot_id','sequence','time_quality','received_utc','upload_delay_s']);
@@ -9,6 +9,7 @@ const OTA_STATES=['NOT_CHECKED','CHECKING','CURRENT','UPDATE_AVAILABLE','OLDER',
 const DEVICES = ['AWG1','AWG2'];
 const SUP_HEADERS=['record_id','utc','uptime_ms','plenum_c','plenum_rh','plenum_dew_point_c','earth_inlet_c','earth_60ft_c','earth_120ft_c','earth_delta_c','pressure_pa','fan_pwm_pct','awg1_state','awg2_state','schedule_mode','desired_awgs','selected_awgs','battery_soc_pct','solar_w','load_w','power_source','cmd_fail_awg1','cmd_fail_awg2','pending_mask','awaiting_mask','fan_ok','firmware_version','firmware_build','boot_id','sequence','time_quality','received_utc','upload_delay_s'];
 const PMON_HEADERS=["record_id","utc","uptime_ms","se_online","se_pv_v","se_pv_w","se_charge_a","sw_online","sw_pv_v","sw_pv_w","sw_charge_a","bms1_v","bms1_a","bms1_soc_pct","bms1_remaining_ah","bms1_full_ah","bms2_v","bms2_a","bms2_soc_pct","bms2_remaining_ah","bms2_full_ah","bank_soc_pct","bank_current_a","bank_power_w","inverter_ac_w_provisional","solar_total_w","firmware_version","firmware_build","boot_id","sequence","time_quality","received_utc","upload_delay_s"];
+const EQUIPMENT_HEADERS=['record_id','utc','uptime_ms','awg1_power_w','awg1_energy_wh','awg1_relay_on','awg1_voltage_v','awg1_current_a','awg2_power_w','awg2_energy_wh','awg2_relay_on','awg2_voltage_v','awg2_current_a','fan_power_w','fan_energy_wh','fan_relay_on','fan_voltage_v','fan_current_a','fan_mode','equipment_power_w','firmware_version','firmware_build','boot_id','sequence','time_quality','received_utc','upload_delay_s'];
 const SUP_STATES=['LEGACY','READY','STARTING','ON','STOPPING','STANDBY','OFF','UNAVAILABLE'];
 function setup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -37,6 +38,11 @@ function setup() {
   else if(JSON.stringify(sup.getRange(1,1,1,SUP_HEADERS.length).getValues()[0])!==JSON.stringify(SUP_HEADERS))throw Error('Header mismatch: SUP1');
   sup.setFrozenRows(1);sup.getRange(1,1,1,SUP_HEADERS.length).setFontWeight('bold');sup.getRange('A:B').setNumberFormat('@');sup.getRange('AC:AC').setNumberFormat('@');sup.getRange('AE:AF').setNumberFormat('@');
   for (const name of ['PowerMonitor','Events','Devices','Configuration','Experiments','Dashboard']) if (!ss.getSheetByName(name)) ss.insertSheet(name);
+  const eq=ss.getSheetByName('Equipment')||ss.insertSheet('Equipment');
+  if(eq.getMaxColumns()<EQUIPMENT_HEADERS.length)eq.insertColumnsAfter(eq.getMaxColumns(),EQUIPMENT_HEADERS.length-eq.getMaxColumns());
+  if(!eq.getLastRow())eq.getRange(1,1,1,EQUIPMENT_HEADERS.length).setValues([EQUIPMENT_HEADERS]);
+  else if(JSON.stringify(eq.getRange(1,1,1,EQUIPMENT_HEADERS.length).getValues()[0])!==JSON.stringify(EQUIPMENT_HEADERS))throw Error('Header mismatch: Equipment');
+  eq.setFrozenRows(1);eq.getRange(1,1,1,EQUIPMENT_HEADERS.length).setFontWeight('bold');eq.getRange('A:B').setNumberFormat('@');eq.getRange('W:W').setNumberFormat('@');eq.getRange('Y:Z').setNumberFormat('@');
   const pm=ss.getSheetByName('PowerMonitor');
   if(pm.getMaxColumns()<PMON_HEADERS.length)pm.insertColumnsAfter(pm.getMaxColumns(),PMON_HEADERS.length-pm.getMaxColumns());
   if(!pm.getLastRow())pm.getRange(1,1,1,PMON_HEADERS.length).setValues([PMON_HEADERS]);
@@ -62,7 +68,22 @@ function validV3Row_(r,device) {
   return Array.isArray(r)&&r.length===31&&typeof r[0]==='string'&&new RegExp('^'+device+'-[0-9a-f]{16}-[1-9][0-9]{0,9}$').test(r[0])&&uint_(Number(r[0].split('-')[2]))&&validTime_(r[1])&&Number.isSafeInteger(r[2])&&r[2]>=0&&r.slice(3,26).every(v=>v===null||(typeof v==='number'&&Number.isFinite(v)))&&Number.isInteger(r[26])&&r[26]>=0&&r[26]<SYSTEM_STATES.length&&Number.isInteger(r[27])&&r[27]>=0&&r[27]<OTA_STATES.length&&typeof r[28]==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/.test(r[28])&&uint_(r[29])&&r[29]>0&&[0,1,2].includes(r[30])&&(r[30]===0?r[1]==='':r[1]!=='');
 }
 function validSupRow_(r){
-  return validV3Row_(r,'SUP1')&&[r[12],r[13]].every(v=>v===null||(Number.isInteger(v)&&v>=0&&v<SUP_STATES.length))&&[-1,0,1,2,3].includes(r[14])&&[0,1,2].includes(r[15])&&[0,1,2,3].includes(r[16])&&[0,1,2].includes(r[20]);
+  return validV3Row_(r,'SUP1')&&r[26]===0&&[r[12],r[13]].every(v=>v===null||(Number.isInteger(v)&&v>=0&&v<SUP_STATES.length))&&[-1,0,1,2,3].includes(r[14])&&[0,1,2].includes(r[15])&&[0,1,2,3].includes(r[16])&&[0,1,2].includes(r[20]);
+}
+function validEquipmentRow_(r){
+  if(!validV3Row_(r,'SUP1')||r[26]!==10||r[27]!==0||r[29]<81201||![0,1,2].includes(r[18])||!r.slice(20,26).every(x=>x===null))return false;
+  for(const i of [3,8,13]){
+    const v=r.slice(i,i+5);
+    if(!v.every(x=>x===null)&&!(v.every(x=>x!==null)&&v[1]>=0&&[0,1].includes(v[2])&&v[3]>=0&&v[4]>=0))return false;
+  }
+  const w=[r[3],r[8],r[13]];
+  return w.some(x=>x===null)?r[19]===null:r[19]!==null&&Math.abs(r[19]-w.reduce((a,b)=>a+b,0))<0.01;
+}
+function equipmentRow_(r,received){
+  const ids=r[0].split('-'),v=r.slice(0,20).map(x=>x===null?'':x);
+  v[18]=['OFF','ON','AUTO'][v[18]];
+  const delay=r[1]?Math.round((Date.parse(received)-Date.parse(r[1]))/1000):'';
+  return v.concat([r[28],r[29],ids[1],Number(ids[2]),TIME_QUALITY[r[30]],received,delay]);
 }
 function validPmonRow_(r){
   if(!validV3Row_(r,'PMON')||![0,1].includes(r[3])||![0,1].includes(r[7]))return false;
@@ -104,12 +125,13 @@ function doPost(e) {
     const p=JSON.parse(body),props=PropertiesService.getScriptProperties();
     if(!p||!equalKey_(p.key,props.getProperty('SUELO_KEY')))return reply_('ERR:auth');
     const isSup=p.device==='SUP1',isPmon=p.device==='PMON';
-    if((isSup||isPmon)?p.v!==3:(![1,2,3].includes(p.v)||!DEVICES.includes(p.device)))return reply_('ERR:schema');
+    if(isSup?![3,4].includes(p.v):isPmon?p.v!==3:(![1,2,3].includes(p.v)||!DEVICES.includes(p.device)))return reply_('ERR:schema');
     const isEvent=p.v===2&&Object.prototype.hasOwnProperty.call(p,'event');
     if(isEvent){if(p.rows!==undefined||!validEvent_(p.event,p.device))return reply_('ERR:schema');}
     else {
       if(!Array.isArray(p.rows)||p.rows.length<1||p.rows.length>5)return reply_('ERR:schema');
       if(p.v===1){if(!p.rows.every(r=>validRow_(r,p.device)))return reply_('ERR:schema');}
+      else if(p.v===4){if(!isSup||!p.rows.some(r=>Array.isArray(r)&&r[26]===10)||!p.rows.every(r=>Array.isArray(r)&&(r[26]===10?validEquipmentRow_(r):validSupRow_(r))))return reply_('ERR:schema');}
       else if(p.v===3){if(!p.rows.every(r=>isSup?validSupRow_(r):isPmon?validPmonRow_(r):validV3Row_(r,p.device)))return reply_('ERR:schema');}
       else if(typeof p.firmware!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/.test(p.firmware)||!uint_(p.build)||!p.build||!p.rows.every(r=>Array.isArray(r)&&r.length===28&&validRow_(r.slice(0,26),p.device)&&Number.isInteger(r[26])&&r[26]>=0&&r[26]<SYSTEM_STATES.length&&Number.isInteger(r[27])&&r[27]>=0&&r[27]<OTA_STATES.length))return reply_('ERR:schema');
       if(new Set(p.rows.map(r=>r[0])).size!==p.rows.length)return reply_('ERR:duplicate_in_batch');
@@ -117,6 +139,17 @@ function doPost(e) {
     const lock=LockService.getScriptLock();if(!lock.tryLock(10000))return reply_('ERR:busy');
     try {
       const ss=SpreadsheetApp.openById(props.getProperty('SUELO_SHEET_ID'));if(isEvent)return receiveEvent_(ss,p);
+      if(p.v===4){
+        for(const equipment of [false,true]){
+          const batch=p.rows.filter(r=>(r[26]===10)===equipment);if(!batch.length)continue;
+          const headers=equipment?EQUIPMENT_HEADERS:SUP_HEADERS,s=ss.getSheetByName(equipment?'Equipment':'SUP1');
+          if(!s||JSON.stringify(s.getRange(1,1,1,headers.length).getValues()[0])!==JSON.stringify(headers))return reply_('ERR:setup');
+          const last=s.getLastRow(),received=new Date().toISOString();
+          const rows=batch.filter(r=>last<2||!s.getRange(2,1,last-1,1).createTextFinder(r[0]).matchEntireCell(true).findNext()).map(r=>equipment?equipmentRow_(r,received):supRow_(r,received));
+          append_(s,rows,headers.length);
+        }
+        return reply_('OK:'+p.rows[p.rows.length-1][0]+':'+p.rows.length);
+      }
       const s=ss.getSheetByName(isPmon?'PowerMonitor':p.device);const ids=p.rows.map(r=>r[0]);
       const headers=isSup?SUP_HEADERS:isPmon?PMON_HEADERS:HEADERS;
       if(!s||JSON.stringify(s.getRange(1,1,1,headers.length).getValues()[0])!==JSON.stringify(headers))return reply_('ERR:setup');
@@ -132,4 +165,4 @@ function doPost(e) {
     } finally {lock.releaseLock();}
   } catch (_) {return reply_('ERR:server');}
 }
-function doGet(){return reply_('SUELO telemetry v5 (AWG v1/v2/v3; SUP1/PMON v3)');}
+function doGet(){return reply_('SUELO telemetry v6 (AWG v1/v2/v3; SUP1 v3/v4; PMON v3)');}

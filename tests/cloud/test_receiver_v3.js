@@ -76,3 +76,15 @@ assert.equal(post({...powerBase,rows:[both]}),'OK:'+both[0]+':1');
 assert.equal(tables.PowerMonitor.data[2][25],684);
 assert.equal(post({...powerBase,v:2}),'ERR:schema');
 console.log('PASS PMON separate schema, missing/zero distinction, complete solar, idempotent ACK, legacy compatibility');
+
+// Mixed v4 batch: same journal identity, separate equipment worksheet, idempotent replay.
+const eq=['SUP1-0123456789abcdef-3','2026-12-31T23:00:00Z',9000,460,3211,1,124,3.8,0,4596,0,124,0,71.1,248494.786,1,125,.863,2,531.1,null,null,null,null,null,null,10,0,'0.8.12',81201,1];
+const mixed={v:4,key,device:'SUP1',rows:[sup,eq]};
+assert.equal(post(mixed),'OK:'+eq[0]+':2');
+assert.equal(post(mixed),'OK:'+eq[0]+':2');
+assert.equal(tables.Equipment.data.length,2);
+assert.equal(tables.Equipment.data[1][18],'AUTO');
+assert.equal(tables.Equipment.data[1][19],531.1);
+assert.equal(post({...mixed,v:3}),'ERR:schema');
+const badEq=eq.slice();badEq[19]=0;assert.equal(post({...mixed,rows:[badEq]}),'ERR:schema');
+console.log('PASS tagged SUP1 equipment batch and replay');

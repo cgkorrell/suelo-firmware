@@ -79,6 +79,8 @@ jobs:
           /tmp/sup-supervision-test
           g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_sup_schedule.cpp -o /tmp/sup-schedule-test
           /tmp/sup-schedule-test
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_sup_shelly.cpp -o /tmp/sup-shelly-test
+          /tmp/sup-shelly-test
           python3 tests/host/test_sup_health_sim.py
           if ! pkg-config --exists openssl; then sudo apt-get update && sudo apt-get install -y libssl-dev; fi
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_sup_health_monitor.cpp -lcrypto -o /tmp/sup-health-test

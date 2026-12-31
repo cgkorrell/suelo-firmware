@@ -14,6 +14,7 @@
 #include <services/LanTelemetryProtocol.h>
 #include "SupSchedule.h"
 #include "SupPmon.h"
+#include "SupShelly.h"
 namespace supsite {
 constexpr int EARTH_PIN=4,FAN_PIN=21,SHT_SDA=17,SHT_SCL=16,SD_CS=22,SD_CLK=18,SD_MOSI=23,SD_MISO=19;
 class Site {
@@ -24,6 +25,19 @@ class Site {
  suelo::SdService sd;
  suelo::GoogleSheetsService cloud;
  PmonFeed pmon;
+ supshelly::Controller shelly;
+ supshelly::Mode fanMode=supshelly::Mode::OFF;
+ bool fanDemand=false,fanKnown=false,shellyLogging=false;
+ static supshelly::Activity activity(const suphealth::Monitor& h,int i,uint32_t now){
+  using P=suphealth::Production;using A=supshelly::Activity;
+  if(!h.fresh(i,now))return A::UNKNOWN;
+  auto p=h.t[i].production;
+  if(p==P::STARTING||p==P::ON||p==P::STOPPING)return A::ACTIVE;
+  return p==P::LEGACY||p==P::UNAVAILABLE?A::UNKNOWN:A::IDLE;
+ }
+ bool saveFanMode(supshelly::Mode next){Preferences p;if(!p.begin("sup1fan",false))return false;bool ok=p.putUChar("mode",uint8_t(next))==1;p.end();if(ok)fanMode=next;return ok;}
+ void fanStatus(Print& out)const{out.printf("FAN mode=%s demand=%s PWM=%u logging=%d\n",supshelly::modeName(fanMode),fanKnown?(fanDemand?"ON":"OFF"):"UNKNOWN",fanOK?fan.duty():0,shellyLogging);shelly.status(out);}
+
  bool cloudReady=false,cloudWanted=false,cloudPaused=true;
  int mode=-1; // -1 disabled, 0/1/2 fixed request count, 3 automatic
  uint8_t plan=0,pending=0;unsigned desired=0;
@@ -60,6 +74,8 @@ public:
  bool takeFailure(char* out,size_t cap){if(!failedEvent[0])return false;snprintf(out,cap,"%s",failedEvent);failedEvent[0]=0;return true;}
  void begin(const char* version,uint32_t build,bool (*online)(),bool (*clock)()){
   pmon.begin();fan.begin(FAN_PIN);duty(0);
+  {Preferences p;if(p.begin("sup1fan",true)){uint8_t m=p.getUChar("mode",0);if(m<=2)fanMode=static_cast<supshelly::Mode>(m);shellyLogging=p.getBool("logging",false);p.end();}}
+  if(!shelly.begin())Serial.println("SHELLY worker unavailable; site control unchanged");
   // ESP-IDF emits repeated per-transaction errors even with Arduino debug disabled.
   // Preserve explicit sensor health and recovery messages instead.
   esp_log_level_set("i2c.master",ESP_LOG_NONE);
@@ -72,6 +88,16 @@ public:
   lastLog=millis()-55000;
  }
  void pauseCloud(bool paused){if(!cloudReady||paused==cloudPaused)return;cloudPaused=paused;if(paused)cloud.disable();else if(cloudWanted)cloud.enable();}
+ void serviceShelly(const suphealth::Monitor& h,bool control,Print& out){
+  shelly.service(out);if(!control)return;uint32_t now=millis();
+  auto a=activity(h,0,now),b=activity(h,1,now);using A=supshelly::Activity;
+  // On AUTO boot with unknown AWGs, adopt actual relay state before making a decision.
+  if(!fanKnown&&fanMode==supshelly::Mode::AUTO&&a!=A::ACTIVE&&b!=A::ACTIVE&&(a==A::UNKNOWN||b==A::UNKNOWN)){
+   if(!shelly.reading(2).fresh(now))return;
+   fanDemand=shelly.reading(2).output;
+  }
+  fanDemand=supshelly::demand(fanMode,a,b,fanDemand);fanKnown=true;shelly.fan(fanDemand,now);
+ }
  bool plenumPending()const{return plenum.measurementPending();}
  void sensors(){servicePlenum();earth.update();pmon.service(millis());if(!sim){soc=pmon.soc;solar=pmon.solar;load=pmon.load;}}
  void fields(char* out,size_t cap,const suphealth::Monitor& h)const{
@@ -103,12 +129,14 @@ public:
   out.printf("EARTH TUBES\nInlet: %s C | 60 ft: %s C | 120 ft: %s C | Delta (in - 120 ft): %s C\n",
        reading(inlet,inBuf,sizeof inBuf),reading(value(earth.readings[4]),s60Buf,sizeof s60Buf),reading(outlet,s120Buf,sizeof s120Buf),
        reading(isfinite(inlet)&&isfinite(outlet)?inlet-outlet:NAN,deltaBuf,sizeof deltaBuf));
-  out.printf("AIRFLOW\nEarth-tube fan: %s | Pressure: N/A (sensor not installed)\n",
-       fanOK?(fan.duty()?"ON":"OFF"):"UNAVAILABLE");
+  const auto& fr=shelly.reading(2);const uint32_t now=millis();
+  out.printf("AIRFLOW\nEarth fan: %s | Mode: %s | Pressure: N/A\n",fr.fresh(now)?(fr.output?"ON":"OFF"):"UNAVAILABLE",supshelly::modeName(fanMode));
   if(fanOK)out.printf("Fan PWM duty: %u %%\n",fan.duty());
   out.printf("POWER\nSource: %s | SOC: %s %% | Solar: %s W | Load: %s W\n",
        sim?"SIMULATED":pmon.fresh(millis())?"PMON":"N/A (PMON unavailable)",reading(soc,socBuf,sizeof socBuf),
        reading(solar,solarBuf,sizeof solarBuf),reading(load,loadBuf,sizeof loadBuf));
+  char p1[20],p2[20],p3[20],pt[20];
+  out.printf("Equipment W: AWG1 %s | AWG2 %s | Fan %s | Total %s\n",reading(shelly.reading(0).fresh(now)?shelly.reading(0).watts:NAN,p1,sizeof p1),reading(shelly.reading(1).fresh(now)?shelly.reading(1).watts:NAN,p2,sizeof p2),reading(fr.fresh(now)?fr.watts:NAN,p3,sizeof p3),reading(shelly.totalPower(now),pt,sizeof pt));
   out.printf("SCHEDULING\nMode: %s | Desired: %u AWGs | Selected: %u | Pending requests: %u | Awaiting confirmation: %u\nReason: %s\n",
        scheduleMode,desired,unsigned(bool(plan&1)+bool(plan&2)),unsigned(bool(pending&1)+bool(pending&2)),unsigned(bool(awaitingMask()&1)+bool(awaitingMask()&2)),why);
   out.printf("AWG1: %s | AWG2: %s\n",state(h,0),state(h,1));
@@ -128,6 +156,7 @@ public:
     SHT_SDA,SHT_SCL,EARTH_PIN,FAN_PIN,fanOK,fanOK?fan.duty():0);
   out.printf("SITE_SD enabled=%d healthy=%d successes=%lu errors=%lu\n",
     sdEnabled,sd.healthy(),(unsigned long)sd.successfulJobs(),(unsigned long)sd.failedJobs());
+  fanStatus(out);
   if(cloudReady){cloud.printStatus(out);cloud.printSyncStatus(out);}
   out.printf("SITE_SCHEDULE mode=%d limits_set=%d sim=%d min_c=%.2f min_rh=%.2f soc1=%.2f soc2=%.2f solar1_w=%.2f solar2_w=%.2f desired=%u plan_mask=%u pending_mask=%u awaiting_mask=%u cmd_fail_awg1=%lu cmd_fail_awg2=%lu last_cmd_fail=%s last_start_ms=%lu\n",
     mode,limitsSet,sim,double(minT),double(minRH),double(soc1),double(soc2),
@@ -138,7 +167,20 @@ public:
   if(s=="pmon status"){pmon.status(out);return true;}
   if(s.startsWith("pmon peer ")){char ip[16],key[65],extra;bool ok=sscanf(s.c_str(),"pmon peer %15s %64s %c",ip,key,&extra)==2&&pmon.configure(ip,key);memset(key,0,sizeof key);out.println(ok?"PMON peer saved; key hidden":"PMON peer rejected");return true;}
   if(s=="sd status"){sd.status(sdEnabled,out);return true;}
-  if(s=="fan status"||s=="sensors status"||s=="schedule status"){report(h,out);return true;}
+  if(s=="fan status"||s=="shelly status"){fanStatus(out);return true;}
+  if(s=="sensors status"||s=="schedule status"){report(h,out);return true;}
+  if(s=="fan auto"||s=="fan on"||s=="fan off"){
+   auto m=s=="fan auto"?supshelly::Mode::AUTO:s=="fan on"?supshelly::Mode::ON:supshelly::Mode::OFF;
+   out.println(saveFanMode(m)?"FAN MODE SAVED; check fan status for relay confirmation":"FAN MODE STORAGE FAILED");return true;
+  }
+  if(s=="shelly awg1 on"||s=="shelly awg1 off"||s=="shelly awg2 on"||s=="shelly awg2 off"){
+   unsigned i=s.startsWith("shelly awg1 ")?0:1;bool on=s.endsWith(" on");
+   out.println(shelly.requestRelay(i,on)?"SHELLY REQUEST QUEUED; check shelly status":"SHELLY REQUEST REJECTED");return true;
+  }
+  if(s=="shelly logging on"||s=="shelly logging off"){
+   Preferences p;bool on=s.endsWith(" on");bool ok=p.begin("sup1fan",false);if(ok){ok=p.putBool("logging",on)==1;p.end();}if(ok)shellyLogging=on;
+   out.println(ok?(on?"SHELLY LOGGING ON; receiver v6 required":"SHELLY LOGGING OFF"):"SHELLY LOGGING STORAGE FAILED");return true;
+  }
   if(s=="sensors inventory"){earth.printInventory(out);return true;}
   if(s.startsWith("fan duty ")){unsigned n;char extra;if(sscanf(s.c_str(),"fan duty %u %c",&n,&extra)==1&&(n==0||(n>=50&&n<=100)))out.println(duty(n)?"FAN OK":"FAN FAILED");else out.println("FAN_REJECT use 0 or 50..100");return true;}
   if(s=="sd on"||s=="sd off"){sdEnabled=s.endsWith("on");if(cloudReady)cloud.setStorageEnabled(sdEnabled);out.println(sdEnabled?"SD logging ON":"SD logging OFF");return true;}
@@ -229,6 +271,14 @@ public:
   if(sim||pmon.fresh(now)){v[14]=soc;v[15]=solar;v[16]=load;}
   v[17]=sim?1:pmon.fresh(now)?2:0;v[18]=failures[0];v[19]=failures[1];v[20]=pending;v[21]=awaitingMask();v[22]=fanOK?1:0;
   if(!cloud.enqueue(row))Serial.println("SUP1 telemetry sample not queued");
+  if(shellyLogging){
+   // Same 23-value journal envelope, tagged via SUP1 reserved system state.
+   suelo::CloudSample power{};power.systemState=suelo::SUP1_EQUIPMENT_SAMPLE;
+   for(float& x:power.values)x=NAN;
+   for(unsigned i=0;i<3;i++){const auto& r=shelly.reading(i);if(!r.fresh(now))continue;unsigned j=i*5;power.values[j]=r.watts;power.values[j+1]=r.wh;power.values[j+2]=r.output?1:0;power.values[j+3]=r.voltage;power.values[j+4]=r.current;}
+   power.values[15]=unsigned(fanMode);power.values[16]=shelly.totalPower(now);
+   if(!cloud.enqueue(power))Serial.println("SUP1 equipment sample not queued");
+  }
  }
 };
 }
