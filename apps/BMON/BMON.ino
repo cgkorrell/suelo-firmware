@@ -9,6 +9,7 @@
 #include <atomic>
 #include <esp_random.h>
 #include <esp_ota_ops.h>
+#include <SueloCore.h> // Arduino library discovery
 #include <services/ConnectivityService.h>
 #include <services/AwgMqttService.h>
 #include <services/LanTelemetryProtocol.h>
