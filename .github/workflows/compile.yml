@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [AWG1, PMON, SUP1, HMI1]
+        app: [AWG1, PMON, SUP1, HMI1, BMON]
 
     steps:
       - uses: actions/checkout@v4

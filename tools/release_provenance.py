@@ -9,10 +9,10 @@ import subprocess
 
 from publish_ota import read_manifest
 
-DEVICES = ('AWG1', 'AWG2', 'PMON', 'SUP1', 'HMI1')
+DEVICES = ('AWG1', 'AWG2', 'PMON', 'SUP1', 'HMI1', 'BMON')
 FQBN = 'esp32:esp32:esp32:FlashSize=4M,PartitionScheme=min_spiffs,DebugLevel=none'
 CORE = 'libraries/SueloCore'
-IDENTITIES = {'AWG1': 'apps/AWG1/AwgVersion.h',
+IDENTITIES = {'BMON': 'apps/BMON/BmonVersion.h', 'AWG1': 'apps/AWG1/AwgVersion.h',
               'AWG2': 'apps/AWG1/AwgVersion.h',
               'SUP1': 'apps/SUP1/SupVersion.h', 'HMI1': 'apps/HMI1/HmiVersion.h', 'PMON': 'apps/PMON/PmonVersion.h'}
 

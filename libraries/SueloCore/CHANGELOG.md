@@ -1,3 +1,7 @@
+## 0.10.19 — 2027-01-01
+- Share EP48100 read-only driver with BMON; optional single-address channel and bounded discovery. Existing PMON dual-address behavior unchanged.
+- Add BMON MQTT identity and optional broker CA; other applications retain their existing configuration.
+
 ## 0.10.18 — PMON experimental reliability simplification
 - PMON batches five one-minute samples into one SD mount, removes per-row readback, keeps one cached acknowledgement cursor and writes checkpoint A (legacy B retained for replay). Existing AWG/SUP journal behavior unchanged. Add caller-owned single-shot OTA download; PMON uses one transient worker for manifest and installation, with existing verified image path. No schema changes. Candidate, not field qualified.
 
