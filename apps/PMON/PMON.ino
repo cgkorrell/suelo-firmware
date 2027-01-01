@@ -468,7 +468,7 @@ static void pmonOtaWorker(void*){
   int code=-1;bool valid=false;
   if(lease){
     {
-      char url[224];snprintf(url,sizeof url,"%sPMON/manifest.txt?nocache=%08lx",OTAConfig::BASE_URL,(unsigned long)esp_random());
+      char url[224];snprintf(url,sizeof url,"%sPMON/manifest.txt?nocache=%08lx",suelo::OTAConfig::BASE_URL,(unsigned long)esp_random());
       String body,location;
       code=suelo::HttpsTransport::request(url,nullptr,body,location,suelo::GITHUB_ROOTS,1024);
       const auto* next=esp_ota_get_next_update_partition(nullptr);
