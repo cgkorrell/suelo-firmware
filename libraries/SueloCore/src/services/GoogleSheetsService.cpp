@@ -179,7 +179,8 @@ void GoogleSheetsService::run(){
 bool GoogleSheetsService::send(const CloudSample* b,unsigned n){
   if(!n||n>BATCH)return false;String payload;if(!payload.reserve(4096)){lastHttp.store(-110);return false;}
   bool equipment=false;if(!strcmp(id,"SUP1"))for(unsigned i=0;i<n;++i)if(b[i].systemState==SUP1_EQUIPMENT_SAMPLE)equipment=true;
-  payload=equipment?"{\"v\":4,\"key\":\"":"{\"v\":3,\"key\":\"";payload+=config.key;payload+="\",\"device\":\"";payload+=id;payload+="\",\"rows\":[";
+  bool water=false;if(!strcmp(id,"AWG1")||!strcmp(id,"AWG2"))for(unsigned i=0;i<n;++i)if(b[i].build>=81801)water=true;
+  payload=equipment?"{\"v\":4,\"key\":\"":water?"{\"v\":5,\"key\":\"":"{\"v\":3,\"key\":\"";payload+=config.key;payload+="\",\"device\":\"";payload+=id;payload+="\",\"rows\":[";
   char part[160];
   for(unsigned i=0;i<n;++i){if(i)payload+=',';
     snprintf(part,sizeof part,"[\"%s\",\"%s\",%llu",b[i].recordId,b[i].utc,(unsigned long long)b[i].uptime);payload+=part;

@@ -744,6 +744,13 @@ private:
     if(hx.health.valid&&millis()-hx.health.lastGood<=3000)s.values[11]=hx.raw;
     if(hx.calibrated())put(12,hx.grams);
     auto z=zaf.getStatus();if(z.valid){if(z.powerKnown)s.values[13]=z.powerOn;s.values[14]=z.relayReported;s.values[15]=z.inhibited;s.values[16]=z.lockout;s.values[17]=z.permission;if(z.fanSpeed>=0)s.values[18]=z.fanSpeed;s.values[19]=z.ageMs;}
+    // Build 81801+ AWG v5 wire rows reuse seven retired intake/earth slots.
+    // Receiver v7 maps these to named water columns, leaving legacy columns blank.
+    if(hx.calibrated()&&!hx.busy()&&!hxWasBusy&&hx.grams.fresh(6000)&&water.baselineGrams!=INT32_MIN){
+      s.values[0]=water.producedMl/1000.0f;s.values[1]=water.transferredMl/1000.0f;
+      s.values[4]=fmaxf(0.0f,hx.grams.value)/1000.0f;s.values[7]=sessionWaterMl/1000.0f;
+      s.values[8]=rate5m.mlh/1000.0f;s.values[9]=rate1h.mlh/1000.0f;s.values[10]=rate24h.mlh/1000.0f;
+    }
     s.values[21]=ESP.getFreeHeap();s.values[22]=ESP.getMinFreeHeap();
     return sheets.enqueue(s,test);
   }

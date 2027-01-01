@@ -9,7 +9,7 @@ const v2headers=vm.runInContext('V2_HEADERS',ctx), headers=vm.runInContext('HEAD
 const row=(n,boot='0123456789abcdef',utc='2026-12-09T04:00:00Z',build=40003,quality=1)=>['AWG1-'+boot+'-'+n,utc,4294967296+n,...Array(23).fill(null),0,2,build===40003?'0.4.0-rc2':'0.4.0-rc2-test',build,quality];
 const prior=['AWG1-deadbeefdeadbeef-1','2026-12-07T04:00:00Z',1000,...Array(23).fill(''),'0.4.0-rc1',40001,'MANUAL','CURRENT'];
 table('AWG1',v2headers).data.push(prior.slice());table('AWG2',v2headers);
-ctx.setup();ctx.setup();assert.equal(tables.AWG1.data[0].length,35);assert.deepEqual(tables.AWG1.data[1],prior);
+ctx.setup();ctx.setup();assert.equal(tables.AWG1.data[0].length,42);assert.deepEqual(tables.AWG1.data[1],prior);
 function post(p){return ctx.doPost({postData:{contents:JSON.stringify(p)}})}
 const base={v:3,key,device:'AWG1'};
 const unknown=row(1,'0123456789abcdef','',40003,0),otherBuild=row(1,'fedcba9876543210','2026-12-09T04:01:00Z',40004,2);
@@ -88,3 +88,21 @@ assert.equal(tables.Equipment.data[1][19],531.1);
 assert.equal(post({...mixed,v:3}),'ERR:schema');
 const badEq=eq.slice();badEq[19]=0;assert.equal(post({...mixed,rows:[badEq]}),'ERR:schema');
 console.log('PASS tagged SUP1 equipment batch and replay');
+
+// Receiver v7 preserves legacy columns and dedup, including mixed old/new journal replay.
+const w=row(401,'0123456789abcdef','2026-12-31T23:00:00Z',81801,1);w[28]='0.8.18';
+for(const [i,v] of [[3,39.061],[4,40.517],[7,0],[10,3.443],[11,0],[12,0.27]])w[i]=v;
+const oldAwg=row(402);oldAwg[3]=16.4;
+const waterBase={...base,v:5,rows:[oldAwg,w]};
+assert.equal(post(waterBase),'OK:'+w[0]+':2');
+assert.equal(post(waterBase),'OK:'+w[0]+':2');
+assert.deepEqual(tables.AWG1.data.at(-1).slice(35),[39.061,40.517,0,3.443,0,0.27,'']);
+assert.equal(tables.AWG1.data.at(-1)[3],'');assert.equal(tables.AWG1.data.at(-2)[3],16.4);
+assert.deepEqual(tables.AWG1.data.at(-2).slice(35),Array(7).fill(''));
+assert.equal(post({...base,rows:[w]}),'ERR:schema');
+const invalidWater=w.slice();invalidWater[7]=-1;
+assert.equal(post({...waterBase,rows:[invalidWater]}),'ERR:schema');
+const unavailable=row(403,'0123456789abcdef','2026-12-31T23:01:00Z',81801,1);
+assert.equal(post({...waterBase,rows:[unavailable]}),'OK:'+unavailable[0]+':1');
+assert.deepEqual(tables.AWG1.data.at(-1).slice(35),Array(7).fill(''));
+console.log('PASS water counters, zero and null, legacy slot preservation, mixed replay and v5 validation');
