@@ -65,7 +65,7 @@ bool TelemetryJournal::decode(char* line,CloudSample& s){
  s.timeQuality=uint8_t(v);
  return !p&&validRow(s);
 }
-bool TelemetryJournal::begin(const char* device){if(!device||!safeText(device,sizeof device_)||strlen(device)>=sizeof device_)return false;for(const char* p=device;*p;++p)if(!isalnum((unsigned char)*p))return false;strcpy(device_,device);return true;}
+bool TelemetryJournal::begin(const char* device){if(!device||!safeText(device,sizeof device_)||strlen(device)>=sizeof device_)return false;for(const char* p=device;*p;++p)if(!isalnum((unsigned char)*p))return false;strcpy(device_,device);simple_=!strcmp(device,"PMON");cursorCached_=false;return true;}
 bool TelemetryJournal::validDevice(const CloudSample& r) const {size_t n=strlen(device_);return n&&strncmp(r.recordId,device_,n)==0&&r.recordId[n]=='-';}
 void TelemetryJournal::path(char* p,size_t n,uint32_t seg)const{snprintf(p,n,"/SUELO_%s_J1_%06lu.csv",device_,(unsigned long)seg);}
 void TelemetryJournal::checkpointPath(char* p,size_t n,bool b)const{snprintf(p,n,"/SUELO_%s_J1_ACK_%c.dat",device_,b?'B':'A');}
@@ -89,7 +89,7 @@ int TelemetryJournal::append(const CloudSample& row){
    if(tail!='\n'){Serial.println("JOURNAL incomplete tail preserved; rotate segment");rotate=true;}
    else {
     // Retry after an ambiguous write/verification error: do not append identical tail again.
-    if(size>=headerLen+len&&f.seek(uint32_t(size-len))&&f.read(reinterpret_cast<uint8_t*>(scratch),len)==len&&!memcmp(scratch,line,len)){f.close();return OK;}
+    if(!simple_&&size>=headerLen+len&&f.seek(uint32_t(size-len))&&f.read(reinterpret_cast<uint8_t*>(scratch),len)==len&&!memcmp(scratch,line,len)){f.close();return OK;}
     int rc=readLine(f,headerLen,scratch,sizeof scratch,next);CloudSample first{};if(rc||!decode(scratch,first)||!validDevice(first)){f.close();return rc<0?rc:CORRUPT;}
     rotate=strncmp(first.utc,row.utc,10)!=0;
    }
@@ -111,7 +111,12 @@ int TelemetryJournal::append(const CloudSample& row){
  if(f.size()!=offset){Serial.printf("JOURNAL append size conflict: %s expected=%lu actual=%llu\n",p,(unsigned long)offset,(unsigned long long)f.size());f.close();return CONFLICT;}
  if(fresh){if(f.write(reinterpret_cast<const uint8_t*>(csv),headerLen)!=headerLen){f.close();return IO;}offset=headerLen;}
  if(f.write(reinterpret_cast<const uint8_t*>(line),len)!=len){f.close();return IO;}
- f.flush();f.close();f=SD.open(p,FILE_READ);if(!f)return IO;bool ok=f.size()==uint64_t(offset)+len&&f.seek(offset)&&f.read(reinterpret_cast<uint8_t*>(scratch),len)==len&&!memcmp(line,scratch,len);f.close();return ok?OK:IO;
+ f.flush();f.close();if(simple_)return OK;f=SD.open(p,FILE_READ);if(!f)return IO;bool ok=f.size()==uint64_t(offset)+len&&f.seek(offset)&&f.read(reinterpret_cast<uint8_t*>(scratch),len)==len&&!memcmp(line,scratch,len);f.close();return ok?OK:IO;
+}
+int TelemetryJournal::appendBatch(const CloudSample* rows,unsigned count,unsigned& written){
+ written=0;if(!rows||!count||count>5)return BAD_ROW;
+ for(;written<count;++written){int rc=append(rows[written]);if(rc)return rc;}
+ return OK;
 }
 bool TelemetryJournal::verifyCursor(const JournalCursor& c) const{
  const char* csv=headerFor(device_);const size_t headerLen=strlen(csv);
@@ -124,9 +129,18 @@ bool TelemetryJournal::loadSlot(bool b,JournalCursor& c)const{
  c={};c.generation=d.generation;c.segment=d.segment;c.start=d.start;c.end=d.end;strcpy(c.recordId,d.recordId);
  if(!verifyCursor(c)){Serial.println("JOURNAL checkpoint target invalid; replay conservatively");return false;}return true;
 }
-JournalCursor TelemetryJournal::loadCursor()const{JournalCursor a{},b{};bool va=loadSlot(false,a),vb=loadSlot(true,b);if(va&&vb){if(a.generation==b.generation&&!same(a,b)){Serial.println("JOURNAL checkpoint generation conflict; replay from beginning");return {};}return a.generation>=b.generation?a:b;}if(va)return a;if(vb)return b;return {};}
+JournalCursor TelemetryJournal::loadCursor()const{
+ if(simple_&&cursorCached_)return cachedCursor_;
+ JournalCursor a{},b{},selected{};bool va=loadSlot(false,a),vb=loadSlot(true,b);
+ if(va&&vb){if(a.generation==b.generation&&!same(a,b)){Serial.println("JOURNAL checkpoint generation conflict; replay from beginning");}else selected=a.generation>=b.generation?a:b;}
+ else if(va)selected=a;else if(vb)selected=b;
+ // PMON keeps one acknowledged cursor in RAM; read both legacy slots at boot.
+ if(simple_){cachedCursor_=selected;cursorCached_=true;}
+ return selected;
+}
 int TelemetryJournal::writeSlot(bool b,const JournalCursor& c)const{
  DiskCursor d{};d.magic=MAGIC;d.generation=c.generation;d.segment=c.segment;d.start=c.start;d.end=c.end;strcpy(d.recordId,c.recordId);d.crc=crc32(&d,offsetof(DiskCursor,crc));char p[48];checkpointPath(p,sizeof p,b);File f=SD.open(p,FILE_WRITE);if(!f)return IO;bool ok=f.write(reinterpret_cast<const uint8_t*>(&d),sizeof d)==sizeof d;f.flush();f.close();if(!ok)return IO;
+ if(simple_)return OK;
  JournalCursor verify{};return loadSlot(b,verify)&&same(c,verify)?OK:CHECKPOINT;
 }
 int TelemetryJournal::readBatch(JournalBatch& b){
@@ -153,7 +167,13 @@ int TelemetryJournal::acknowledge(const JournalBatch& b){
  JournalCursor current=loadCursor(),next=b.after;
  if(samePosition(current,next))return OK; // previous checkpoint write may have succeeded
  if(!same(current,b.before)||current.generation==UINT32_MAX)return CONFLICT;
- next.generation=current.generation+1;if(!verifyCursor(next))return CHECKPOINT;
+ next.generation=current.generation+1;
+ if(simple_){
+  // One checkpoint (A), leave any legacy B untouched as conservative recovery.
+  int rc=writeSlot(false,next);if(!rc){cachedCursor_=next;cursorCached_=true;}else cursorCached_=false;
+  return rc;
+ }
+ if(!verifyCursor(next))return CHECKPOINT;
  return writeSlot((next.generation&1U)==0,next);
 }
 }

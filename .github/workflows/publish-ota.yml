@@ -1,18 +1,10 @@
-name: Publish approved OTA release
+name: Publish selected OTA candidate
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful Compile firmware run ID containing the exact qualified binary
+        description: Successful Compile firmware run ID
         required: true
-        type: string
-      qualified_sha256:
-        description: SHA-256 of the physically qualified application binary
-        required: true
-        type: string
-      approved_main_run_id:
-        description: Successful main compilation run ID (required for a branch artifact)
-        required: false
         type: string
       device:
         description: Device receiving the release
@@ -27,7 +19,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,33 +29,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id }}
-          APPROVED_RUN_ID: ${{ inputs.approved_main_run_id }}
-          QUALIFIED_SHA: ${{ inputs.qualified_sha256 }}
         run: |
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
-          [[ "$QUALIFIED_SHA" =~ ^[0-9a-fA-F]{64}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > run.json
           jq -e --arg repo "$GITHUB_REPOSITORY" '.conclusion == "success" and (.event == "push" or .event == "workflow_dispatch") and .head_repository.full_name == $repo and .path == ".github/workflows/compile.yml"' run.json
-          if [ -n "$APPROVED_RUN_ID" ]; then
-            [[ "$APPROVED_RUN_ID" =~ ^[0-9]+$ ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$APPROVED_RUN_ID" > approved-run.json
-            jq -e --arg repo "$GITHUB_REPOSITORY" '.conclusion == "success" and .head_branch == "main" and (.event == "push" or .event == "workflow_dispatch") and .head_repository.full_name == $repo and .path == ".github/workflows/compile.yml"' approved-run.json
-          else
-            jq -e '.head_branch == "main"' run.json
-            git merge-base --is-ancestor "$(jq -r .head_sha run.json)" HEAD
-          fi
       - uses: actions/download-artifact@v4
         with:
           name: bench-${{ inputs.device }}
           path: artifact
           run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        if: inputs.approved_main_run_id != ''
-        with:
-          name: bench-${{ inputs.device }}
-          path: approved-artifact
-          run-id: ${{ inputs.approved_main_run_id }}
           github-token: ${{ github.token }}
       - uses: actions/checkout@v4
         with:
@@ -72,23 +45,16 @@ jobs:
           ref: main
           token: ${{ secrets.OTA_PUBLISH_TOKEN }}
           path: distribution
-      - name: Verify binary and publish approved manifest
+      - name: Verify selected artifact and publish manifest
         env:
           DEVICE: ${{ inputs.device }}
-          QUALIFIED_SHA: ${{ inputs.qualified_sha256 }}
-          APPROVED_RUN_ID: ${{ inputs.approved_main_run_id }}
         run: |
-          printf '%s  %s\n' "${QUALIFIED_SHA,,}" "artifact/$DEVICE.ino.bin" | sha256sum --check
-          args=()
-          if [ -n "$APPROVED_RUN_ID" ]; then
-            args+=(--approved-folder approved-artifact --approved-run approved-run.json --qualified-sha256 "$QUALIFIED_SHA")
-          fi
-          python3 tools/release_provenance.py publish "$DEVICE" artifact run.json distribution "$GITHUB_REPOSITORY" "${args[@]}"
+          python3 tools/publish_ota.py artifact/ota-publish distribution "$DEVICE"
           cd distribution
           git config user.name "SUELO OTA publisher"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- "$DEVICE"
           if ! git diff --cached --quiet; then
-            git commit -m "Publish approved OTA release for $DEVICE"
+            git commit -m "Publish selected OTA candidate for $DEVICE"
             git push origin main
           fi

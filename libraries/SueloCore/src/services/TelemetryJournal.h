@@ -22,6 +22,8 @@ public:
  static constexpr uint32_t MAX_SEGMENT=999999,MAX_FILE=1048576;
  bool begin(const char* device);
  int append(const CloudSample& row);
+ // One mounted SD transaction; written counts completed rows even on partial failure.
+ int appendBatch(const CloudSample* rows,unsigned count,unsigned& written);
  int readBatch(JournalBatch& batch);
  int acknowledge(const JournalBatch& batch);
  static uint32_t crc32(const void*,size_t);
@@ -29,6 +31,9 @@ public:
  static bool decode(char*,CloudSample&);
 private:
  char device_[12]{};
+ bool simple_=false;
+ mutable bool cursorCached_=false;
+ mutable JournalCursor cachedCursor_{};
  void path(char*,size_t,uint32_t) const;
  void checkpointPath(char*,size_t,bool) const;
  uint32_t lastSegment() const;

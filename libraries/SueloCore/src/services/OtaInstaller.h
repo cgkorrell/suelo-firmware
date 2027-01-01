@@ -14,6 +14,8 @@ public:
  bool begin();
  bool start(const OtaManifest& manifest);
  bool start(const OtaManifest& manifest,uint32_t currentBuild);
+ // Explicit caller-owned OTA task: same verified download, no second worker.
+ bool installOnce(const OtaManifest& manifest,uint32_t currentBuild);
  // Main loop grants once after confirming standby or acknowledged inhibit.
  void permit(bool safe){permission.store(safe); }
  bool allowed() const {return permission.load();}
@@ -29,6 +31,6 @@ private:
  std::atomic<bool> permission{false};
  std::atomic<uint32_t> written{0},before{0},after{0};
  const esp_partition_t* destination=nullptr;
- static void entry(void*);void run();
+ static void entry(void*);void run();void download();
 };
 }

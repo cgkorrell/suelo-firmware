@@ -1,6 +1,6 @@
 /*
   SUELO Resiliente — Dual Victron + Zetawale, persistent microSD queue
-  Firmware: 0.1.4 | Build: 10401 | 2026-12-30
+  Firmware: 0.1.5 | Build: 10501 | 2026-12-31
   Version reference: PmonVersion.h (authoritative; keep this comment synchronized).
   Arduino IDE; target: classic ESP32 DevKit (ESP32-D0WD-V3)
 
@@ -39,7 +39,10 @@
 #include <services/SdService.h>
 #include <services/GoogleSheetsService.h>
 #include <services/HttpsTransport.h>
-#include <services/OtaPollService.h>
+#include <services/OtaManifest.h>
+#include <services/GithubRoots.h>
+#include <config/OTAConfig.h>
+#include <esp_random.h>
 #include <services/OtaInstaller.h>
 #include <esp_ota_ops.h>
 #include <esp_heap_caps.h>
@@ -51,10 +54,13 @@ static suelo::SdService fieldSd;
 static suelo::GoogleSheetsService cloud;
 static bool cloudReady=false,cloudWanted=false;
 static uint32_t lastFieldSample=0;
-static suelo::OtaPollService otaPoll;
 static suelo::OtaInstaller otaInstaller;
 static bool networkReady=false, otaReady=false, otaCheckPending=false, otaInstallRequested=false, otaInstalling=false;
-static bool otaPollStarted=false, otaInstallerStarted=false;
+static bool otaWorker=false;
+static std::atomic<bool> otaDone{false};
+static std::atomic<uint8_t> otaState{0};
+static std::atomic<uint32_t> otaCandidate{0};
+static std::atomic<int> otaHttp{0};
 static TaskHandle_t acquisitionTask=nullptr;
 static uint32_t otaRequestAt=0, lastMqttSnapshot=0;
 
@@ -67,7 +73,6 @@ constexpr uint32_t VE_DIRECT_BAUD = 19200;
 constexpr int PIN_BMS_RX = 16;   // RS485 transceiver TXD -> ESP32 RX
 constexpr int PIN_BMS_TX = 17;   // ESP32 TX -> RS485 transceiver RXD
 constexpr int SD_CS = 13, SD_SCK = 18, SD_MISO = 19, SD_MOSI = 23;
-constexpr uint32_t STATUS_INTERVAL_MS=10000;
 constexpr uint32_t STALE_MS=10000;
 
 HardwareSerial SerialVictronSE(1);
@@ -117,7 +122,6 @@ struct VictronParser {
 
 VictronParser controllerSE, controllerSW;
 bool sdReady = false;
-uint32_t lastStatus=0;
 
 // -------------------- VE.DIRECT TEXT PARSER --------------------
 void parseField(VictronData &d, const String &line) {
@@ -263,12 +267,6 @@ bool isFresh(const VictronData &d) {
   return d.validFrames > 0 && (millis() - d.lastValidFrame < STALE_MS);
 }
 
-void printStatus(const char *name, const VictronData &d) {
-  Serial.printf("%s: %s | Battery %.2f V | Charge %.2f A | PV %.2f V / %d W | Valid %lu | Invalid %lu\n",
-    name, isFresh(d) ? "ONLINE" : "OFFLINE",
-    d.batteryVoltage, d.chargeCurrent, d.pvVoltage, d.pvPower,
-    (unsigned long)d.validFrames, (unsigned long)d.invalidFrames);
-}
 
 // -------------------- EXPERTPOWER BMS POLL TASK + SNAPSHOTS --------------------
 // The acquisition task is the sole UART2 polling owner. Keep protected snapshots
@@ -419,7 +417,7 @@ static void fieldDiag() {
   auto stats=SueloZetawale::latestStats();
   out.printf("INVERTER online=%d dc_v=%.2f ac_v=%u ac_w=%.1f calibration=PROVISIONAL age_ms=%lu good=%lu bad=%lu SD_ready=%d cloud_ready=%d OTA_ready=%d\n",p.inv.available&&p.inv.fresh,p.inv.fresh?p.inv.dcVolts:NAN,p.inv.fresh?unsigned(p.inv.acVolts):0,v[21],(unsigned long)p.inv.ageMs,(unsigned long)stats.goodFrames,(unsigned long)stats.badFrames,sdReady,cloudReady,otaReady);
   const auto* running=esp_ota_get_running_partition();const auto* next=esp_ota_get_next_update_partition(nullptr);
-  out.printf("OTA running=%s next=%s slot=%lu state=%u candidate=%lu largest_internal=%lu internal_free=%lu rx_stack_free=%lu cloud_stack_free=%lu poll_worker=%d install_worker=%d sd_ok=%d\n",running?running->label:"N/A",next?next->label:"N/A",next?(unsigned long)next->size:0UL,unsigned(otaPoll.stateCode()),(unsigned long)otaPoll.candidateBuild(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)(acquisitionTask?uxTaskGetStackHighWaterMark(acquisitionTask):0),(unsigned long)cloud.stackFree(),otaPollStarted,otaInstallerStarted,fieldSd.healthy());
+  out.printf("OTA running=%s next=%s slot=%lu state=%u candidate=%lu largest_internal=%lu internal_free=%lu rx_stack_free=%lu cloud_stack_free=%lu ota_worker=%d sd_ok=%d\n",running?running->label:"N/A",next?next->label:"N/A",next?(unsigned long)next->size:0UL,unsigned(otaState.load()),(unsigned long)otaCandidate.load(),(unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned long)(acquisitionTask?uxTaskGetStackHighWaterMark(acquisitionTask):0),(unsigned long)cloud.stackFree(),otaWorker,fieldSd.healthy());
 }
 static bool fieldCommand(const char* s) {
   PmonReplyPrint out;
@@ -457,7 +455,33 @@ static void makePmonStatus(char* out,size_t cap) {
 }
 static void pmonReply(const char* s,bool diag=false) {Serial.println(s);mqtt.reply(s,diag);}
 static void pmonOtaStatus(){
-  char s[230];snprintf(s,sizeof s,"OTA ready=%d state=%u candidate=%lu http=%d installer=%d bytes=%lu error=%d",int(otaReady),unsigned(otaPoll.stateCode()),(unsigned long)otaPoll.candidateBuild(),otaPoll.lastHttp(),int(otaInstaller.state()),(unsigned long)otaInstaller.bytesWritten(),otaInstaller.lastError());pmonReply(s);
+  char s[230];snprintf(s,sizeof s,"OTA ready=%d state=%u candidate=%lu http=%d installer=%d bytes=%lu error=%d",int(otaReady),unsigned(otaState.load()),(unsigned long)otaCandidate.load(),otaHttp.load(),int(otaInstaller.state()),(unsigned long)otaInstaller.bytesWritten(),otaInstaller.lastError());pmonReply(s);
+}
+// One short-lived task for a manual check or check+install. No polling at boot.
+static void pmonOtaWorker(void*){
+  suelo::OtaManifest m{};
+  bool lease=false;uint32_t start=millis();
+  while(net.connected()&&uint32_t(millis()-start)<30000){
+    if(suelo::HttpsTransport::tryAcquire()){lease=true;break;}
+    vTaskDelay(pdMS_TO_TICKS(100));
+  }
+  int code=-1;bool valid=false;
+  if(lease){
+    {
+      char url[224];snprintf(url,sizeof url,"%sPMON/manifest.txt?nocache=%08lx",OTAConfig::BASE_URL,(unsigned long)esp_random());
+      String body,location;
+      code=suelo::HttpsTransport::request(url,nullptr,body,location,suelo::GITHUB_ROOTS,1024);
+      const auto* next=esp_ota_get_next_update_partition(nullptr);
+      valid=code==200&&next&&suelo::parseOtaManifest(body.c_str(),body.length(),"PMON",next->size,m);
+    }
+    suelo::HttpsTransport::release();
+  }
+  otaHttp.store(code);otaCandidate.store(valid?m.build:0);
+  otaState.store(!valid?5:m.build>BUILD?3:m.build==BUILD?2:4);
+  if(valid&&m.build>BUILD&&otaInstallRequested)
+    otaInstaller.installOnce(m,BUILD);
+  otaDone.store(true); // no more access to task-owned state
+  vTaskDelete(nullptr);
 }
 static void servicePmonNetwork(uint32_t now){
   if(uint32_t(now-lastMqttSnapshot)>=1000 || !lastMqttSnapshot){lastMqttSnapshot=now;suelo::AwgMqttService::Snapshot snap{};snap.at=now;snap.valid=true;snap.blocked=otaInstalling;makePmonStatus(snap.text,sizeof snap.text);mqtt.publish(snap);}
@@ -475,29 +499,40 @@ static void servicePmonNetwork(uint32_t now){
     else if(!strcmp(s,"wifi status")){char b[100];snprintf(b,sizeof b,"WIFI connected=%d IP=%s",int(net.connected()),net.connected()?WiFi.localIP().toString().c_str():"UNAVAILABLE");pmonReply(b);}
     else if(!strcmp(s,"ota status"))pmonOtaStatus();
     else if(!strcmp(s,"ota check")||!strcmp(s,"ota update")){
-      if(!otaReady||!net.connected()||!net.clockSynced()||otaCheckPending||otaPoll.oncePending()) {pmonReply("OTA rejected: check network/time/partition or pending request");accepted=false;}
-      else if(!otaPollStarted && !(otaPollStarted=otaPoll.begin("PMON",net,VERSION,BUILD))){pmonReply("OTA poll worker allocation failed");accepted=false;}
-      else if(otaPoll.requestOnce()){otaCheckPending=true;otaInstallRequested=!strcmp(s,"ota update");otaRequestAt=now;pmonReply("OTA check requested");}
-      else {pmonReply("OTA request rejected");accepted=false;}
-    } else if(!strcmp(s,"reboot")&&!otaCheckPending&&!otaInstalling){pmonReply("REBOOT accepted; SD journal retained");Serial.flush();ESP.restart();}
+      if(!otaReady||!net.connected()||!net.clockSynced()||otaCheckPending||otaWorker){
+        pmonReply("OTA rejected: network/time/partition or busy");accepted=false;
+      }else{
+        otaCheckPending=true;otaInstallRequested=!strcmp(s,"ota update");otaRequestAt=now;
+        pmonReply("OTA requested; waiting for current logging transaction");
+      }
+    } else if(!strcmp(s,"reboot")&&!otaCheckPending&&!otaWorker){pmonReply("REBOOT accepted; SD journal retained");Serial.flush();ESP.restart();}
     else {pmonReply("Unsupported or busy command");accepted=false;}
     mqtt.finish(req,accepted);
   }
   if(otaCheckPending){
-    if(uint32_t(now-otaRequestAt)>90000){otaPoll.cancelOnce();otaCheckPending=false;pmonReply("OTA check timeout");}
-    else if(!otaPoll.oncePending()){
-      otaCheckPending=false;suelo::OtaManifest m{};
-      if(!otaPoll.newer(m)){pmonReply("OTA no newer validated manifest");pmonOtaStatus();}
-      else if(!otaInstallRequested){pmonOtaStatus();}
-      else if(!otaInstallerStarted && !(otaInstallerStarted=otaInstaller.begin())){pmonReply("OTA installer worker allocation failed; running image retained");}
-      else {if(cloudReady)cloud.disable();otaInstaller.clear();otaInstaller.permit(true);if(otaInstaller.start(m,BUILD)){otaInstalling=true;pmonReply("OTA download requested");}else{otaInstaller.permit(false);pmonReply("OTA installer rejected");if(cloudReady&&cloudWanted)cloud.enable();}}
+    if(uint32_t(now-otaRequestAt)>90000||!net.connected()){
+      otaCheckPending=false;pmonReply("OTA preparation timeout or network unavailable");
+    }else if(!cloudReady||cloud.quiesceForOta()){
+      otaCheckPending=false;otaDone.store(false);otaState.store(1);otaCandidate.store(0);otaHttp.store(0);
+      otaInstaller.clear();otaInstaller.permit(otaInstallRequested);
+      otaInstalling=otaInstallRequested;otaWorker=true;
+      if(xTaskCreatePinnedToCore(pmonOtaWorker,"pmon-ota",8192,nullptr,tskIDLE_PRIORITY,nullptr,0)!=pdPASS){
+        otaWorker=false;otaInstalling=false;otaState.store(5);otaInstaller.permit(false);
+        if(cloudReady)cloud.resume();
+        pmonReply("OTA worker allocation failed");
+      }
     }
   }
-  if(otaInstalling){
+  if(otaWorker){
     if(!net.connected())otaInstaller.permit(false);
-    auto state=otaInstaller.state();
-    if(state==suelo::OtaInstaller::VERIFIED){if(otaInstaller.activate()){Serial.println("OTA verified; rebooting");Serial.flush();ESP.restart();}else{otaInstaller.permit(false);otaInstalling=false;pmonReply("OTA activation failed");if(cloudReady&&cloudWanted)cloud.enable();}}
-    else if(state==suelo::OtaInstaller::FAILED){otaInstaller.permit(false);otaInstalling=false;pmonReply("OTA failed; running image retained");if(cloudReady&&cloudWanted)cloud.enable();pmonOtaStatus();}
+    if(otaDone.load()){
+      if(otaInstalling&&otaInstaller.state()==suelo::OtaInstaller::VERIFIED&&otaInstaller.activate()){
+        Serial.println("OTA verified; rebooting");Serial.flush();ESP.restart();
+      }
+      otaInstaller.permit(false);otaInstalling=false;otaWorker=false;
+      if(cloudReady)cloud.resume();
+      pmonOtaStatus();
+    }
   }
 }
 
@@ -538,7 +573,7 @@ void setup() {
     Preferences p;if(p.begin("pmonfield",true)){uint8_t a=p.getUChar("bms_peer",2);if(a>=2&&a<=15)battery.setPeer(a);p.end();}
     batteryPollReady=true;
   }
-  if (xTaskCreatePinnedToCore(acquisitionReaderTask,"PMON-RX",8192,nullptr,2,&acquisitionTask,1)!=pdPASS) {
+  if (xTaskCreatePinnedToCore(acquisitionReaderTask,"PMON-RX",6144,nullptr,2,&acquisitionTask,1)!=pdPASS) {
     batteryPollReady=false;
     if(batteryMutex)batteryUart.end();
     Serial.println("FATAL: acquisition task allocation failed");
@@ -549,20 +584,17 @@ void setup() {
 
   // Retire the old uploader/queue path; never erase legacy /queue.log or checkpoints.
   // One filesystem owner: shared SD worker only.
-  sdReady=fieldSd.begin(SD_CS,SD_SCK,SD_MOSI,SD_MISO);
+  sdReady=fieldSd.begin(SD_CS,SD_SCK,SD_MOSI,SD_MISO,true);
   pmonLan.begin("PMON",VERSION,BUILD);
   // ConnectivityService is the only Wi-Fi/SNTP owner.
   const bool transportReady=suelo::HttpsTransport::begin();
   if(networkReady && transportReady && !mqtt.begin("PMON",VERSION,BUILD,net)) Serial.println("MQTT initialization failed");
   cloudReady=transportReady&&cloud.begin("PMON",net,fieldSd,sdReady,VERSION,BUILD);
   if(cloudReady){cloud.setStorageEnabled(sdReady);Preferences p;if(p.begin("pmonfield",true)){cloudWanted=p.getBool("sheets_on",false);p.end();}if(cloudWanted)cloud.enable();}
-  otaPoll.enable(false);
-  // Keep both 8 KiB OTA stacks out of normal logging operation.
-  // Explicit remote commands allocate them only when needed.
+  // Explicit MQTT OTA commands allocate one temporary task.
   otaReady=networkReady && transportReady && esp_ota_get_next_update_partition(nullptr)!=nullptr;
   if(!otaReady) Serial.println("OTA unavailable (check partition layout / service initialization)");
   Serial.println("PMON field journal; legacy SD files retained. SUP live acquisition read-only.");
-  lastStatus = millis();
   const esp_partition_t* running=esp_ota_get_running_partition();
   esp_ota_img_states_t state;
   if(running && esp_ota_get_state_partition(running,&state)==ESP_OK && state==ESP_OTA_IMG_PENDING_VERIFY) {
@@ -575,8 +607,7 @@ void loop() {
   uint32_t now=millis();
   static uint32_t lastLan=0;
   if(!lastLan||uint32_t(now-lastLan)>=1000){lastLan=now;auto p=fieldPower(now);pmonLan.publish(p.lan);
-    if(!otaInstalling&&cloudReady&&cloud.samplingEnabled()&&uint32_t(now-lastFieldSample)>=60000){lastFieldSample=now;if(!cloud.enqueue(p.row))Serial.println("PMON telemetry sample not queued");}}
-  if(uint32_t(now-lastStatus)>=STATUS_INTERVAL_MS){lastStatus=now;VictronData se,sw;if(copySnapshots(se,sw)){printStatus("SE",se);printStatus("SW",sw);}SueloZetawale::report();}
+    if(!otaWorker&&cloudReady&&cloud.samplingEnabled()&&uint32_t(now-lastFieldSample)>=60000){lastFieldSample=now;if(!cloud.enqueue(p.row))Serial.println("PMON telemetry sample not queued");}}
   servicePmonNetwork(now);
   delay(5);
 }

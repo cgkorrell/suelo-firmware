@@ -1,3 +1,6 @@
+## 0.10.18 — PMON experimental reliability simplification
+- PMON batches five one-minute samples into one SD mount, removes per-row readback, keeps one cached acknowledgement cursor and writes checkpoint A (legacy B retained for replay). Existing AWG/SUP journal behavior unchanged. Add caller-owned single-shot OTA download; PMON uses one transient worker for manifest and installation, with existing verified image path. No schema changes. Candidate, not field qualified.
+
 ## 0.10.17 — explicit AWG fault reboot
 - Permit operator reboot in a latched fault, including TX muted, when fresh native status confirms compressor OFF and standby/inhibition with no command in flight. Remove weighing and pending manifest checks as normal reboot vetoes; retain production transition, active OTA/boot validation and native equipment checks. Supersedes unpublished AWG 81701 candidate from Core 0.10.16. No other device release requested.
 

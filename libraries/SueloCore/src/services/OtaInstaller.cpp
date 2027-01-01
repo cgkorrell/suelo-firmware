@@ -35,10 +35,16 @@ bool OtaInstaller::begin(){return xTaskCreatePinnedToCore(entry,"suelo-ota-write
 bool OtaInstaller::start(const OtaManifest& m){return start(m,OTAConfig::BUILD);}
 bool OtaInstaller::start(const OtaManifest& m,uint32_t currentBuild){if(!task||state()!=IDLE||!allowed()||m.build<=currentBuild)return false;candidate=m;written.store(0);error.store(0);phase.store(WAITING);xTaskNotifyGive(task);return true;}
 void OtaInstaller::entry(void* p){static_cast<OtaInstaller*>(p)->run();}
-void OtaInstaller::run(){for(;;){
- ulTaskNotifyTake(pdTRUE,portMAX_DELAY);uint32_t wait=millis();bool lease=false;
+bool OtaInstaller::installOnce(const OtaManifest& m,uint32_t currentBuild){
+ if(task||state()!=IDLE||!allowed()||m.build<=currentBuild)return false;
+ candidate=m;written.store(0);error.store(0);phase.store(WAITING);
+ download();return state()==VERIFIED;
+}
+void OtaInstaller::run(){for(;;){ulTaskNotifyTake(pdTRUE,portMAX_DELAY);download();}}
+void OtaInstaller::download(){
+ uint32_t wait=millis();bool lease=false;
  while(allowed()&&millis()-wait<20000){if(HttpsTransport::tryAcquire()){lease=true;break;}vTaskDelay(pdMS_TO_TICKS(100));}
- if(!lease){error.store(-201);phase.store(FAILED);continue;}
+ if(!lease){error.store(-201);phase.store(FAILED);return;}
  phase.store(DOWNLOADING);before.store(ESP.getFreeHeap());int result=-202;
  destination=esp_ota_get_next_update_partition(nullptr);
  if(destination&&candidate.size<=destination->size&&allowed()){
@@ -89,7 +95,7 @@ void OtaInstaller::run(){for(;;){
   }
  }
  HttpsTransport::release();after.store(ESP.getFreeHeap());error.store(result);phase.store(result==0?VERIFIED:FAILED);
-}}
+}
 bool OtaInstaller::activate(){return state()==VERIFIED&&allowed()&&destination&&esp_ota_set_boot_partition(destination)==ESP_OK;}
 void OtaInstaller::status(Print& out){out.printf("OTA_INSTALL phase=%d bytes=%lu error=%d heap_before=%lu heap_after=%lu\n",phase.load(),(unsigned long)written.load(),error.load(),(unsigned long)before.load(),(unsigned long)after.load());}
 }
