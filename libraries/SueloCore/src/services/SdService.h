@@ -8,7 +8,7 @@ namespace suelo {
 class SdService {
 public:
  enum Job : uint32_t { MOUNT=1, UNMOUNT, INFO, TEST, FILES, STRESS, JOURNAL };
- bool begin(int cs,int clk,int mosi,int miso);
+ bool begin(int cs,int clk,int mosi,int miso,bool retryWithoutMqtt=false);
  bool available() const {return task!=nullptr;}
  bool busy() const {return working.load();}
  bool healthy() const {return jobs.load()!=0&&result.load()==0;}
@@ -22,6 +22,8 @@ public:
  void status(bool bootEnabled,Print& out=Serial) const;
 private:
  int csPin=-1,clkPin=-1,mosiPin=-1,misoPin=-1;
+ bool retryExclusive=false;
+ std::atomic<bool> exclusiveMount{false};
  TaskHandle_t task=nullptr;
  std::atomic<bool> working{false},mountedFlag{false};
  std::atomic<uint32_t> jobs{0},errors{0},elapsed{0},maxElapsed{0},heapBefore{0},heapAfter{0},capacityMiB{0},freeMiB{0},cardType{0};

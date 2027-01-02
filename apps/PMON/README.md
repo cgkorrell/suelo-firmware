@@ -1,0 +1,9 @@
+# PMON — experimental field power monitor
+
+Installed as of Dec 31: 0.1.4 / 10401. Candidate 0.1.5 / 10501: five one-minute records per SD append transaction; same CSV/record IDs/Sheets v3 envelope; one cached ACK cursor writes A, reads both old slots on boot. Old records and checkpoint B retained. Lost/torn checkpoint may replay old rows (receiver deduplicates). Up to five minutes of RAM samples may be lost on power failure, more during media failure. No card format or wiring changes. Explicit `ota check` / `ota update` via MQTT use one transient worker; no background polling. Existing TLS/image hash checks retained. SD retry releases MQTT TLS if needed. Acquisition stack 6144 bytes. Remove redundant periodic USB power report; `diag`, `sd status`, `sheets status`, `bms status/scan` retained.
+
+Field evidence: 10401 after OTA check retained its poll worker; SD failed with internal_before=15512, largest_before=10740. Reboot recovered SD (four successful mounts, zero errors), poll_worker=0 and largest_internal=22516. BMS2 communication remains unresolved; inverter watts provisional. 10501 is a source candidate until CI and field validation; first OTA from 10401 may still require USB recovery.
+
+No wiring or acquisition-driver changes. UART0 uses GPIO3 RX and GPIO1 TX during the eight-second boot setup window at 19200 baud, then switches RX to GPIO27 for SW Victron. Use existing NVS Wi-Fi and dedicated PMON MQTT account. No secrets are embedded.
+
+New local read-only telemetry uses the existing HMIT1 authenticated response format, HMI UDP 42200/42201 and independent SUP peer UDP 42100/42102. PMON cannot accept equipment commands. SUP1 live telemetry acquisition is read-only; keep scheduling off. HMI1 existing firmware can show total solar, bank SOC and inverter AC watts when available.

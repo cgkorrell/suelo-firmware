@@ -1,3 +1,31 @@
+## 0.10.21 — 2027-01-01
+- Permit explicit AWG pump provisioning through the existing authenticated MQTT command path as well as USB, without echoing keys. Keep disabled/confirmed-OFF requirements for reconfiguration; do not retain credential commands. Existing MQTT transport and plug-side countdown unchanged. Candidate pending compilation and field verification.
+
+## 0.10.20 — 2027-01-01
+- AWG local Tuya 3.3 pump control adapted from Marin; per-device USB provisioning, verified relay and local countdown, configurable weight thresholds and boot OFF verification. Hold existing water accounting during a pump cycle, save baseline before start and reconcile settled weight afterward. No SUP1 or cloud schema changes. Candidate pending compile and supervised field verification.
+
+## 0.10.19 — 2027-01-01
+- Share EP48100 read-only driver with BMON; optional single-address channel and bounded discovery. Existing PMON dual-address behavior unchanged.
+- Add BMON MQTT identity and optional broker CA; other applications retain their existing configuration.
+
+## 0.10.18 — PMON experimental reliability simplification
+- PMON batches five one-minute samples into one SD mount, removes per-row readback, keeps one cached acknowledgement cursor and writes checkpoint A (legacy B retained for replay). Existing AWG/SUP journal behavior unchanged. Add caller-owned single-shot OTA download; PMON uses one transient worker for manifest and installation, with existing verified image path. No schema changes. Candidate, not field qualified.
+
+## 0.10.17 — explicit AWG fault reboot
+- Permit operator reboot in a latched fault, including TX muted, when fresh native status confirms compressor OFF and standby/inhibition with no command in flight. Remove weighing and pending manifest checks as normal reboot vetoes; retain production transition, active OTA/boot validation and native equipment checks. Supersedes unpublished AWG 81701 candidate from Core 0.10.16. No other device release requested.
+
+## 0.10.16 — non-latching extended AWG defrost
+- Continue passive defrost past the advisory max_defrost_s threshold with confirmed compressor inhibition; retain existing thaw qualification, drainage, native restart permission, stop handling and genuine equipment faults. Report extended defrost in existing auto status. AWG source candidate; compile and field verification pending.
+
+## 0.10.15 — SUP1 field SD and sensor correction
+- SUP1 only: defer OTA stacks until explicitly requested; retry SD initialization once after releasing MQTT TLS if ordinary mount fails, retain that policy until reboot only after successful recovery; expose full SD diagnostics. Other callers retain existing SD policy. Finish SHT measurement before potentially blocking MQTT calls; validity rules unchanged. No wiring, schema, receiver, relay or scheduler change. Source candidate pending compile and field verification.
+
+## 0.10.14 — PMON local telemetry and shared journal
+- Extend existing read-only LAN responder for PMON with independently keyed HMI/SUP peers, full versus partial solar validity and provisional inverter power. PMON journal uses the existing 23-value v3 envelope and a separate CSV header; AWG/SUP schemas unchanged. Source candidate only.
+
+## 0.10.13 — PMON initial network integration
+- Permit PMON as a device target of existing MQTT and authenticated on-demand OTA services. Existing AWG identities and behavior unchanged; PMON source candidate only, no field or publication approval.
+
 ## 0.10.12 — SUP1 shared telemetry journal and cloud upload
 - SUP1 reuses the existing SD/Sheets workers and v3 envelope with separate local CSV and spreadsheet headers; preserve all AWG journal files, wire schemas, IDs, retries and acknowledgments. Shared Sheets service accepts the existing SUP Wi-Fi/SNTP callbacks, without starting another connectivity worker. Add SD status accessors for SUP1. Receiver v4 adds SUP1 support while retaining AWG v1/v2/v3. SUP1 MQTT skips server certificate verification per user decision; broker login and authenticated OTA remain. Site scheduling no longer creates a STOP solely on lost availability; explicit reduced demand and one-time requests remain. Source candidate; integration/field validation pending.
 

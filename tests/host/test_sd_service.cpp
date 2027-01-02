@@ -10,7 +10,7 @@
 namespace suelo {
 static bool otaActive=false;
 bool HttpsTransport::tryAcquire(){return true;}
-bool HttpsTransport::tryAcquireStorage(){return !otaActive;}
+bool HttpsTransport::tryAcquireStorage(bool){return !otaActive;}
 void HttpsTransport::setOtaPriority(bool value){otaActive=value;}
 bool HttpsTransport::otaPriority(){return otaActive;}
 void HttpsTransport::storageWaiting(bool){}
@@ -18,7 +18,7 @@ void HttpsTransport::release(){}
 }
 int main(){using suelo::SdService;SdService d,disabled;
  assert(!disabled.begin(-1,-1,-1,-1));assert(!disabled.request(SdService::MOUNT));
- assert(d.begin(4,14,13,17));assert(d.request(SdService::MOUNT));assert(!d.request(SdService::TEST));d.working.store(false);
+ assert(d.begin(4,14,13,17));assert(!d.retryExclusive&&!d.exclusiveMount.load());SdService recovery;assert(recovery.begin(22,18,23,19,true));assert(recovery.retryExclusive&&!recovery.exclusiveMount.load());assert(d.request(SdService::MOUNT));assert(!d.request(SdService::TEST));d.working.store(false);
  assert(d.test()==-21);
  suelo::HttpsTransport::setOtaPriority(true);
  assert(suelo::HttpsTransport::otaPriority());

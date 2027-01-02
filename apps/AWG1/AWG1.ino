@@ -1,3 +1,4 @@
+// AWG1/AWG2 shared image — v0.8.20 / 82001 — 2027-01-01
 #include <SueloCore.h>
 #include <controllers/BenchAWG.h>
 #include <Preferences.h>

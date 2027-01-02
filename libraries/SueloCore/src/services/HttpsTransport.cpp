@@ -57,9 +57,15 @@ bool HttpsTransport::tryAcquireMqtt(){
   mqttTls.store(true);return true;
 }
 void HttpsTransport::mqttReleased(){mqttTls.store(false);}
-bool HttpsTransport::tryAcquireStorage(){
+bool HttpsTransport::tryAcquireStorage(bool releaseMqtt){
   if(otaPriorityRequested.load()||!lease||xSemaphoreTake(lease,0)!=pdTRUE)return false;
   if(otaPriorityRequested.load()){xSemaphoreGive(lease);return false;}
+  // Optional recovery: existing MQTT owner stops TLS before SD.begin.
+  // storageWaiting prevents a reconnect while waiting for this lease.
+  if(releaseMqtt&&mqttTls.load()){
+    httpsRequestedAt.store(millis());httpsRequested.store(true);xSemaphoreGive(lease);return false;
+  }
+  if(releaseMqtt)httpsRequested.store(false);
   return true;
 }
 void HttpsTransport::setOtaPriority(bool on){otaPriorityRequested.store(on);}

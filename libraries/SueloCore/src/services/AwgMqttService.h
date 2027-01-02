@@ -28,6 +28,7 @@ private:
   char cmdTopic[64]{},statusTopic[64]{},eventTopic[64]{},diagTopic[64]{},responseTopic[64]{},availTopic[64]{};
   uint32_t build=0;
   ConnectivityService* net=nullptr;
+  const char* brokerCa=nullptr;
   QueueHandle_t snapshots=nullptr,requests=nullptr,results=nullptr,outputs=nullptr;
   TaskHandle_t task=nullptr;
   std::atomic<bool> online{false},disabled{false},suspended{false};
@@ -105,7 +106,7 @@ private:
     return mqtt.publish(statusTopic,out,true);
   }
   void run(){
-    tls.setInsecure();tls.setHandshakeTimeout(8);
+    if(brokerCa)tls.setCACert(brokerCa);else tls.setInsecure();tls.setHandshakeTimeout(8);
     mqtt.setServer(HOST,8883);mqtt.setKeepAlive(30);mqtt.setSocketTimeout(5);
     mqtt.setCallback([this](char* topic,uint8_t* bytes,unsigned n){onMessage(topic,bytes,n);});
     if(!mqtt.setBufferSize(1024)){disabled.store(true);Serial.println("AWG MQTT buffer unavailable; control unaffected");}
@@ -113,7 +114,7 @@ private:
       xQueuePeek(snapshots,&latest,0);
       uint32_t now=millis();
       bool pause=HttpsTransport::mqttPauseRequested();
-      bool allowed=!pause&&!disabled.load()&&!suspended.load()&&fresh(now)&&!latest.blocked&&net->connected();
+      bool allowed=!pause&&!disabled.load()&&!suspended.load()&&fresh(now)&&!latest.blocked&&net->connected()&&(!brokerCa||net->clockSynced());
       if(!allowed){
         if(disabled.load())phase.store(PH_DISABLED);
         else if(suspended.load()||latest.blocked)phase.store(PH_WAIT_MAINTENANCE);
@@ -129,7 +130,7 @@ private:
           else{
             tried=true;lastTry=now;attempts.fetch_add(1);phase.store(PH_CONNECTING);
             // Same direct connection sequence as SUP1 and the standalone AWG2 probe.
-            tls.stop();tls.setInsecure();tls.setHandshakeTimeout(8);
+            tls.stop();if(brokerCa)tls.setCACert(brokerCa);else tls.setInsecure();tls.setHandshakeTimeout(8);
             bool ok=mqtt.connect(clientId,cfg.user,cfg.pass,availTopic,1,true,"offline",true);
             HttpsTransport::release();
             if(!ok){connectionFailure(PH_CONNECT_FAILED);lose(false);}
@@ -173,11 +174,12 @@ public:
     char ns[16];namespaceFor(ns,sizeof ns,device);Preferences p;
     if(!p.begin(ns,false))return false;bool ok=!p.isKey("credentials")||p.remove("credentials");p.end();return ok;
   }
-  bool begin(const char* device,const char* ver,uint32_t b,ConnectivityService& network){
-    snprintf(id,sizeof id,"%s",device);snprintf(version,sizeof version,"%s",ver);build=b;net=&network;
+  bool begin(const char* device,const char* ver,uint32_t b,ConnectivityService& network,const char* ca=nullptr){
+    snprintf(id,sizeof id,"%s",device);snprintf(version,sizeof version,"%s",ver);build=b;net=&network;brokerCa=ca;
     namespaceFor(ns,sizeof ns,device);
     if(!load()){memset(&cfg,0,sizeof cfg);return true;} // unconfigured: no worker or TLS connection
-    const char* lower=!strcmp(device,"AWG1")?"awg1":"awg2";
+    const char* lower=!strcmp(device,"AWG1")?"awg1":!strcmp(device,"AWG2")?"awg2":!strcmp(device,"PMON")?"pmon":!strcmp(device,"BMON")?"bmon":nullptr;
+    if(!lower)return false;
     snprintf(clientId,sizeof clientId,"suelo-rancho-%s",lower);
     snprintf(cmdTopic,sizeof cmdTopic,"suelo/rancho/%s/cmd",lower);
     snprintf(statusTopic,sizeof statusTopic,"suelo/rancho/%s/status",lower);

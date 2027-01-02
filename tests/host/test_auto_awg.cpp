@@ -13,7 +13,20 @@ int main(){
   {P p;auto i=safe();assert(p.begin(0,i));i.lockout=true;step(p,i,0);assert(step(p,i,200000).action!=P::RELEASE);i.lockout=false;assert(step(p,i,201000).action==P::SET_FAN);assert(step(p,i,201001).action==P::RELEASE);step(p,i,202000);assert(p.state==P::RUN);p.stop(203000);assert(step(p,i,203000).action==P::INHIBIT);assert(step(p,i,204000).action==P::SET_FAN&&i.fan==0);step(p,i,204001);assert(p.state==P::MANUAL);}
   {P p;auto i=safe();start(p,i);i.evap=0;for(uint32_t t=202000;t<=332000;t+=1000)step(p,i,t);assert(p.state==P::RUN);i.evap=-0.1;for(uint32_t t=333000;t<450000;t+=1000)step(p,i,t);assert(p.state==P::RUN);i.evap=0.1;step(p,i,450000);i.evap=-6;for(uint32_t t=451000;t<=580000&&p.state==P::RUN;t+=1000)step(p,i,t);assert(p.state==P::DEFROST&&i.inhibited&&!i.relay&&p.desiredFan==2);auto t=p.entered+1000;i.evap=6;step(p,i,t);for(uint32_t d=1000;d<60000;d+=1000)step(p,i,t+d);assert(p.state==P::DEFROST);step(p,i,t+60000);assert(p.state==P::DEFROST&&p.drainage==P::THAW_DRAIN&&i.fan==0);step(p,i,t+61000);assert(p.drainConfirmed);assert(step(p,i,t+120999).action!=P::RELEASE);step(p,i,t+121000);assert(p.state==P::WAIT);assert(step(p,i,t+122000).action==P::SET_FAN);assert(step(p,i,t+123000).action==P::RELEASE);}
   {P p;auto i=safe();start(p,i);i.evap=-6;step(p,i,202000);step(p,i,332000);assert(p.state==P::RUN); // long gap must not satisfy continuity
-  for(uint32_t t=333000;t<470000&&p.state==P::RUN;t+=1000){step(p,i,t);}assert(p.state==P::DEFROST);auto t=p.entered;for(uint32_t d=1000;d<=p.cfg.maxDefrostMs;d+=1000)step(p,i,t+d);assert(p.state==P::FAULT&&p.fault==P::DEFROST_TIMEOUT&&!i.relay&&p.desiredFan==2);assert(p.leaveFault(i));}
+  for(uint32_t t=333000;t<470000&&p.state==P::RUN;t+=1000){step(p,i,t);}assert(p.state==P::DEFROST);auto t=p.entered;
+  // Long cold-air defrost stays inhibited, including past the advisory timer.
+  for(uint32_t d=1000;d<=2*p.cfg.maxDefrostMs;d+=1000){assert(step(p,i,t+d).action!=P::RELEASE);assert(p.state==P::DEFROST&&p.fault==P::NONE&&!i.relay&&i.inhibited&&i.fan==2);}
+  // A later thaw still needs the full qualification and drain before release.
+  t+=2*p.cfg.maxDefrostMs+1000;i.evap=p.cfg.thawC+1;
+  for(uint32_t d=0;d<p.cfg.thawMs;d+=1000){assert(step(p,i,t+d).action!=P::RELEASE&&p.drainage==P::NO_DRAIN);}
+  assert(step(p,i,t+p.cfg.thawMs).action==P::SET_FAN&&p.drainage==P::THAW_DRAIN);
+  t+=p.cfg.thawMs+1000;step(p,i,t);assert(p.drainConfirmed);
+  assert(step(p,i,t+p.thawDrainMs-1).action!=P::RELEASE&&p.state==P::DEFROST);
+  assert(step(p,i,t+p.thawDrainMs).action!=P::RELEASE&&p.state==P::WAIT);
+  assert(step(p,i,t+p.thawDrainMs+1000).action==P::SET_FAN);
+  assert(step(p,i,t+p.thawDrainMs+1001).action==P::RELEASE);}
+  {P p;auto i=safe();start(p,i);assert(p.requestDefrost(202000,i));step(p,i,202000);i.evap=0;auto t=p.entered+p.cfg.maxDefrostMs+1000;step(p,i,t);assert(p.state==P::DEFROST);p.stop(t+1000);step(p,i,t+1000);step(p,i,t+1001);assert(p.state==P::MANUAL&&!i.relay&&i.inhibited);}
+  {P p;auto i=safe();start(p,i);assert(p.requestDefrost(202000,i));step(p,i,202000);i.evap=0;auto t=p.entered+p.cfg.maxDefrostMs+1000;step(p,i,t);assert(p.state==P::DEFROST);i.hot=75;assert(step(p,i,t+1000).action!=P::RELEASE&&p.state==P::FAULT&&p.fault==P::HOT&&!i.relay);}
   {P p;auto i=safe();start(p,i);i.hot=75;assert(step(p,i,202000).action==P::INHIBIT);assert(p.state==P::FAULT&&p.fault==P::HOT);assert(!i.relay&&i.inhibited);i.hot=40;step(p,i,203000);assert(p.state==P::FAULT);assert(p.leaveFault(i));}
   {P p;auto i=safe();start(p,i);i.fan=0;i.hot=75;assert(step(p,i,202000).action==P::INHIBIT);assert(step(p,i,203000).action==P::SET_FAN);assert(i.fan==2&&i.inhibited&&!i.relay);}
   {P p;auto i=safe();start(p,i);i.sensors=false;assert(step(p,i,202000).action==P::NOTHING);assert(p.state==P::RUN);assert(step(p,i,204999).action==P::NOTHING);assert(step(p,i,205000).action==P::INHIBIT);assert(p.state==P::FAULT&&p.fault==P::SENSOR);}
@@ -107,5 +120,7 @@ int main(){
   {P p;auto i=safe();start(p,i);i.valid=i.rxFresh=false;step(p,i,202000);i.valid=i.rxFresh=true;step(p,i,203000);i.lockout=true;i.permission=false;step(p,i,203001);assert(p.state==P::WAIT&&!p.restartPrecaution);step(p,i,203002);i.lockout=false;i.permission=true;assert(step(p,i,204000).action==P::SET_FAN);assert(step(p,i,204001).action==P::RELEASE);}
   // Thaw/drain still requires native permission and lockout clearance.
   {P p;auto i=safe();start(p,i);assert(p.requestDefrost(202000,i));step(p,i,202000);i.evap=8;i.lockout=true;i.permission=false;for(uint32_t t=203000;t<=273000;t+=1000)step(p,i,t);assert(p.state==P::DEFROST&&p.drainage==P::NO_DRAIN);i.lockout=false;assert(step(p,i,274000).action==P::NOTHING);i.permission=true;assert(step(p,i,283000).action==P::SET_FAN&&p.drainage==P::THAW_DRAIN);}
-  std::puts("PASS: auto enable gating, humidity hysteresis, lockout/dwell, strict frost/time, continuity, thaw/dwell, defrost timeout, thermal/sensor/link faults, stop, fan hysteresis, mode, uptime wrap, confirmed drain dwell, periodic/forced drainage, override, preemption, transient sensor loss");
+  // A latched/muted fault does not veto an explicit reboot when shutdown is confirmed.
+  {P p;auto i=safe();assert(!p.faultRebootSafe(i));p.trip(P::DEFROST_TIMEOUT,0);p.muted=true;i.armed=false;assert(p.faultRebootSafe(i));i.power=false;i.inhibited=false;assert(p.faultRebootSafe(i));i.relay=true;assert(!p.faultRebootSafe(i));i.relay=false;i.busy=true;assert(!p.faultRebootSafe(i));i.busy=false;i.valid=false;assert(!p.faultRebootSafe(i));i.valid=true;i.power=true;assert(!p.faultRebootSafe(i));i.inhibited=true;assert(p.faultRebootSafe(i));}
+  std::puts("PASS: auto enable gating, humidity hysteresis, lockout/dwell, strict frost/time, continuity, thaw/dwell, extended defrost, thermal/sensor/link faults, stop, fan hysteresis, mode, uptime wrap, confirmed drain dwell, periodic/forced drainage, override, preemption, transient sensor loss");
 }

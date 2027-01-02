@@ -9,12 +9,12 @@ import subprocess
 
 from publish_ota import read_manifest
 
-DEVICES = ('AWG1', 'AWG2', 'PMON', 'SUP1', 'HMI1')
+DEVICES = ('AWG1', 'AWG2', 'PMON', 'SUP1', 'HMI1', 'BMON')
 FQBN = 'esp32:esp32:esp32:FlashSize=4M,PartitionScheme=min_spiffs,DebugLevel=none'
 CORE = 'libraries/SueloCore'
-IDENTITIES = {'AWG1': 'apps/AWG1/AwgVersion.h',
+IDENTITIES = {'BMON': 'apps/BMON/BmonVersion.h', 'AWG1': 'apps/AWG1/AwgVersion.h',
               'AWG2': 'apps/AWG1/AwgVersion.h',
-              'SUP1': 'apps/SUP1/SupVersion.h', 'HMI1': 'apps/HMI1/HmiVersion.h'}
+              'SUP1': 'apps/SUP1/SupVersion.h', 'HMI1': 'apps/HMI1/HmiVersion.h', 'PMON': 'apps/PMON/PmonVersion.h'}
 
 def git(*args):
     return subprocess.check_output(['git', *args], text=True).strip()
@@ -78,7 +78,7 @@ def create(app, folder):
                 fqbn=FQBN, image_file=image.name, image_bytes=image.stat().st_size,
                 image_sha256=digest(image), compile_log_sha256=digest(folder/'compile.log'),
                 toolchain_sha256=digest(folder/'toolchain.txt'))
-    if app != 'PMON':
+    if app in IDENTITIES:
         m = read_manifest(folder/'ota-publish/manifest.txt', app)
         if (m['version'], int(m['build']), int(m['size']), m['sha256']) != (v,b,data['image_bytes'],data['image_sha256']):
             raise ValueError('manifest and compiled identity differ')

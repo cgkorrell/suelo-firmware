@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [AWG1, PMON, SUP1, HMI1]
+        app: [AWG1, PMON, SUP1, HMI1, BMON]
 
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +39,7 @@ jobs:
           arduino-cli lib install "OneWire@2.3.8"
           arduino-cli lib install "HX711 Arduino Library@0.7.5"
           arduino-cli lib install "PubSubClient@2.8"
+          arduino-cli lib install "ArduinoJson@7.4.2"
 
       - name: Install HMI graphics library
         if: matrix.app == 'HMI1'
@@ -79,6 +80,8 @@ jobs:
           /tmp/sup-supervision-test
           g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_sup_schedule.cpp -o /tmp/sup-schedule-test
           /tmp/sup-schedule-test
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_sup_shelly.cpp -o /tmp/sup-shelly-test
+          /tmp/sup-shelly-test
           python3 tests/host/test_sup_health_sim.py
           if ! pkg-config --exists openssl; then sudo apt-get update && sudo apt-get install -y libssl-dev; fi
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sup_stubs tests/host/test_sup_health_monitor.cpp -lcrypto -o /tmp/sup-health-test
@@ -103,6 +106,12 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -Itests/host/sd_stubs -Ilibraries/SueloCore/src tests/host/test_telemetry_journal.cpp libraries/SueloCore/src/services/TelemetryJournal.cpp -o /tmp/journal-test
           /tmp/journal-test
 
+      - name: Test PMON SOC policy
+        if: matrix.app == 'PMON'
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_pmon_soc.cpp -o /tmp/pmon-soc-test
+          /tmp/pmon-soc-test
+
       - name: Test cloud journal worker flow (deterministic mocks)
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Wno-misleading-indentation -Itests/host/cloud_stubs -Itests/host/sd_stubs -Ilibraries/SueloCore/src tests/host/test_cloud_journal_flow.cpp libraries/SueloCore/src/services/GoogleSheetsService.cpp libraries/SueloCore/src/services/TelemetryJournal.cpp -o /tmp/cloud-flow-test
@@ -115,6 +124,8 @@ jobs:
 
       - name: Test autonomous AWG policy
         run: |
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_pump_policy.cpp -o /tmp/pump-test
+          /tmp/pump-test
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_auto_awg.cpp -o /tmp/awg-auto-test
           /tmp/awg-auto-test
           g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_awg_mqtt_policy.cpp -o /tmp/awg-mqtt-test
@@ -149,7 +160,6 @@ jobs:
           cat build/${{ matrix.app }}/size-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prepare OTA publication files
-        if: matrix.app != 'PMON'
         run: python3 tools/make_ota_manifest.py ${{ matrix.app }} build/${{ matrix.app }}
 
       - name: Record build provenance

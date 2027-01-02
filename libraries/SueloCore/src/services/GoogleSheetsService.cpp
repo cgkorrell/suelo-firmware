@@ -66,6 +66,8 @@ void GoogleSheetsService::entry(void* v){static_cast<GoogleSheetsService*>(v)->r
 namespace {
 struct AppendJob {TelemetryJournal* j;const CloudSample* row;};
 struct BatchJob {TelemetryJournal* j;JournalBatch* batch;};
+struct AppendBatchJob {TelemetryJournal* j;const CloudSample* rows;unsigned count,written=0;};
+int appendBatchJob(void* v){auto& x=*static_cast<AppendBatchJob*>(v);return x.j->appendBatch(x.rows,x.count,x.written);}
 int appendJob(void* v){auto& x=*static_cast<AppendJob*>(v);return x.j->append(*x.row);}
 int readJob(void* v){auto& x=*static_cast<BatchJob*>(v);return x.j->readBatch(*x.batch);}
 int ackJob(void* v){auto& x=*static_cast<BatchJob*>(v);return x.j->acknowledge(*x.batch);}
@@ -82,6 +84,7 @@ void GoogleSheetsService::run(){
   uint32_t next=millis(),nextEvent=millis(),nextWrite=millis(),nextCheckpoint=millis(),nextRead=millis(),lastSend=millis();
   bool awaitingCheckpoint=false,draining=false,writeFault=false,readFault=false,ackFault=false;uint32_t sinceRead=0;
   RetryBackoff uploadBackoff,eventBackoff;bool wasConnected=false;
+  const bool simple=!strcmp(id,"PMON");uint32_t firstBuffered=0;
   for(;;){
     vTaskDelay(pdMS_TO_TICKS(250));int expected=0;if(!gate.compare_exchange_strong(expected,1))continue;GateRelease release{gate};
     bool storage=storageEnabled.load();bool online=ready&&(automatic.load()||force.load())&&connected()&&clockSynced();
@@ -105,6 +108,22 @@ void GoogleSheetsService::run(){
         awaitingCheckpoint=false;checkpointPending.store(false);disk.count=0;nextRead=nextCheckpoint;
       }}
     }
+    if(simple){
+      // Five one-minute records, or flush a partial batch after five minutes/manual sync.
+      if(!n&&uxQueueMessagesWaiting(queue))firstBuffered=now;
+      while(n<BATCH&&xQueueReceive(queue,&fallback[n],0)==pdPASS)++n;
+      pending.store(n);
+      bool due=n&&(n==BATCH||force.load()||uint32_t(now-firstBuffered)>=300000);
+      if(storage&&due&&int32_t(now-nextWrite)>=0){
+        AppendBatchJob job{&journal,fallback,n};int rc=sd->transact(appendBatchJob,&job);storageResult(rc,writeFault);
+        if(job.written){
+          journalWritten.fetch_add(job.written);sinceRead+=job.written;journalEmpty.store(false);
+          for(unsigned i=job.written;i<n;++i)fallback[i-job.written]=fallback[i];
+          n-=job.written;pending.store(n);nextRead=millis();
+        }
+        nextWrite=millis()+(rc?retryMs(rc):0);
+      }
+    }else{
     // Recover older volatile fallback rows to disk before accepting newer rows, even offline.
     if(n&&storage&&int32_t(millis()-nextWrite)>=0){
       AppendJob job{&journal,&fallback[0]};int rc=sd->transact(appendJob,&job);storageResult(rc,writeFault);
@@ -117,6 +136,7 @@ void GoogleSheetsService::run(){
       if(!rc){CloudSample removed{};xQueueReceive(queue,&removed,0);++journalWritten;++sinceRead;journalEmpty.store(false);if(sinceRead>=BATCH)nextRead=millis();nextWrite=millis();}
       else nextWrite=millis()+retryMs(rc);
     }}
+    }
     if(!online)continue;
     if(storage&&!writeFault&&uxQueueMessagesWaiting(queue))continue;
     CloudOtaEvent event{};
@@ -126,18 +146,19 @@ void GoogleSheetsService::run(){
     }
     if(int32_t(millis()-next)<0)continue;
     // Do not bypass a healthy journal solely because the SD worker is momentarily busy.
-    if(n&&storage&&!writeFault)continue;
-    if(n){unsigned before=attempts.load();bool ok=upload(fallback,n);if(attempts.load()==before)continue;
+    if(n&&storage&&!writeFault&&!simple)continue;
+    if(n&&(!simple||!storage||writeFault)){
+      if(simple&&n<BATCH&&!force.load()&&uint32_t(now-firstBuffered)<300000)continue;unsigned before=attempts.load();bool ok=upload(fallback,n);if(attempts.load()==before)continue;
       if(ok){uploadBackoff.reset();fallbackAcked.fetch_add(n);n=0;pending.store(0);lastSend=millis();next=millis()+1000;}else next=millis()+uploadBackoff.failure();continue;
     }
     // Replay oldest unacknowledged records first. The entire on-card batch keeps its original
     // record IDs, firmware versions and collection times; no SD mount survives the TLS call.
-    if(storage&&!awaitingCheckpoint&&int32_t(millis()-nextRead)>=0){
+    if(storage&&!awaitingCheckpoint&&int32_t(millis()-nextRead)>=0&&(!simple||!journalScanned.load()||!journalEmpty.load()||sinceRead)){
       BatchJob job{&journal,&disk};int rc=sd->transact(readJob,&job);storageResult(rc,readFault);
       if(!rc){sinceRead=0;journalScanned.store(true);lastReadCount.store(disk.count);partialTails.fetch_add(disk.partialTails);if(disk.partialTails)Serial.printf("JOURNAL incomplete tails=%lu (preserved, not replayable)\n",(unsigned long)disk.partialTails);
         cursorSegment.store(disk.before.segment);cursorOffset.store(disk.before.end);cursorGeneration.store(disk.before.generation);journalEmpty.store(disk.count==0);
         if(disk.count){
-          if(disk.count<BATCH&&!force.load()&&!draining&&accepted.load()!=0&&millis()-lastSend<300000){nextRead=millis()+60000;continue;}
+          if(!simple&&disk.count<BATCH&&!force.load()&&!draining&&accepted.load()!=0&&millis()-lastSend<300000){nextRead=millis()+60000;continue;}
           unsigned before=attempts.load();bool ok=upload(disk.rows,disk.count);if(attempts.load()==before){nextRead=millis()+250;continue;}
           if(ok){uploadBackoff.reset();awaitingCheckpoint=true;checkpointPending.store(true);lastSend=millis();nextCheckpoint=millis();next=millis()+1000;}
           else {next=millis()+uploadBackoff.failure();nextRead=next;}continue;}
@@ -145,7 +166,7 @@ void GoogleSheetsService::run(){
       }else if(rc==-10){nextRead=millis()+250;continue;}else {nextRead=millis()+retryMs(rc);}
     }
     if(storage&&!writeFault){
-      if(journalEmpty.load()&&!awaitingCheckpoint&&!uxQueueMessagesWaiting(queue))force.store(false);
+      if(journalEmpty.load()&&!awaitingCheckpoint&&!uxQueueMessagesWaiting(queue)&&(!simple||!n))force.store(false);
       continue;
     }
     // Explicit degraded mode: continue cloud telemetry with stable IDs if media fails or is
@@ -157,7 +178,9 @@ void GoogleSheetsService::run(){
 }
 bool GoogleSheetsService::send(const CloudSample* b,unsigned n){
   if(!n||n>BATCH)return false;String payload;if(!payload.reserve(4096)){lastHttp.store(-110);return false;}
-  payload="{\"v\":3,\"key\":\"";payload+=config.key;payload+="\",\"device\":\"";payload+=id;payload+="\",\"rows\":[";
+  bool equipment=false;if(!strcmp(id,"SUP1"))for(unsigned i=0;i<n;++i)if(b[i].systemState==SUP1_EQUIPMENT_SAMPLE)equipment=true;
+  bool water=false;if(!strcmp(id,"AWG1")||!strcmp(id,"AWG2"))for(unsigned i=0;i<n;++i)if(b[i].build>=81801)water=true;
+  payload=equipment?"{\"v\":4,\"key\":\"":water?"{\"v\":5,\"key\":\"":"{\"v\":3,\"key\":\"";payload+=config.key;payload+="\",\"device\":\"";payload+=id;payload+="\",\"rows\":[";
   char part[160];
   for(unsigned i=0;i<n;++i){if(i)payload+=',';
     snprintf(part,sizeof part,"[\"%s\",\"%s\",%llu",b[i].recordId,b[i].utc,(unsigned long long)b[i].uptime);payload+=part;

@@ -51,5 +51,28 @@ int main(){
  std::string supText(supFile.begin(),supFile.end());assert(supText.find("record_id,utc,uptime_ms,plenum_c,plenum_rh,")==0);
  assert(sup.readBatch(batch)==0&&batch.count==1&&batch.rows[0].values[8]==50);assert(sup.acknowledge(batch)==0);
  assert(sup.readBatch(batch)==0&&batch.count==0);
+ TelemetryJournal pmon;assert(pmon.begin("PMON"));auto power=row(1);strcpy(power.recordId,"PMON-0123456789abcdef-1");strcpy(power.firmware,"0.1.2");power.build=10201;
+ for(float& v:power.values){v=NAN;}
+ power.values[0]=1;power.values[2]=0;power.values[4]=0;power.values[10]=69.61f;power.values[21]=0;
+ assert(pmon.append(power)==0);const auto& pmFile=SD.files["/SUELO_PMON_J1_000001.csv"];
+ std::string pmText(pmFile.begin(),pmFile.end());assert(pmText.find("record_id,utc,uptime_ms,se_online,se_pv_v,se_pv_w,")==0);
+ assert(pmon.readBatch(batch)==0&&batch.count==1&&batch.rows[0].values[2]==0&&std::isnan(batch.rows[0].values[6])&&batch.rows[0].values[10]==power.values[10]);
+ assert(pmon.acknowledge(batch)==0&&pmon.readBatch(batch)==0&&batch.count==0);
+ // Legacy PMON checkpoint B is read at boot. New writes use A, preserve B.
+ const char* pa="/SUELO_PMON_J1_ACK_A.dat",*pb="/SUELO_PMON_J1_ACK_B.dat";
+ SD.files[pb]=SD.files[pa];SD.files.erase(pa);auto legacyB=SD.files[pb];
+ TelemetryJournal migrated;assert(migrated.begin("PMON"));
+ CloudSample powerRows[5];for(unsigned i=0;i<5;++i){powerRows[i]=power;snprintf(powerRows[i].recordId,sizeof powerRows[i].recordId,"PMON-0123456789abcdef-%u",i+2);}
+ unsigned written=0;assert(migrated.appendBatch(powerRows,5,written)==0&&written==5);
+ assert(migrated.readBatch(batch)==0&&batch.count==5&&batch.before.generation==1);
+ assert(migrated.acknowledge(batch)==0&&SD.files[pb]==legacyB&&SD.exists(pa));
+ TelemetryJournal powerReboot;assert(powerReboot.begin("PMON")&&powerReboot.readBatch(batch)==0&&batch.count==0);
+ // Torn A: safely replay after the old B, never skip outstanding samples.
+ SD.files[pa][0]^=1;TelemetryJournal powerTorn;assert(powerTorn.begin("PMON")&&powerTorn.readBatch(batch)==0&&batch.count==5);
+ assert(powerTorn.acknowledge(batch)==0);
+ // Partial batch progress reports only successfully appended records.
+ strcpy(powerRows[0].recordId,"PMON-0123456789abcdef-7");strcpy(powerRows[1].recordId,"AWG1-0123456789abcdef-8");
+ assert(powerTorn.appendBatch(powerRows,2,written)==TelemetryJournal::BAD_ID&&written==1);
+ assert(powerTorn.readBatch(batch)==0&&batch.count==1);
  puts("PASS journal: CRC, round trip, 64-bit uptime, unknown UTC, day rotation, immutable IDs/provenance, retry, torn checkpoints, partial tails, corrupt row detection");
 }
