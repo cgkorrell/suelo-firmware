@@ -1,3 +1,6 @@
+## Jan 1 — AWG 82001 remote provisioning candidate
+- User leaving site before Tuya trial renewal. Permit pump configure over existing MQTT (private trusted broker, retain OFF; credentials never echoed), in addition to USB. Do not embed keys in GitHub or telemetry. 81901 compile passed, OTA manifests still 81801 at revision. Both Aoycocr plugs discovered as Tuya 3.3. Local key/DP and disconnected-motor countdown test still pending; enable only after supervised wet test/physical intake check. No other device changes.
+
 ## Jan 1 — AWG 81901 pump candidate
 - Rancho 7 US gallon containers: approved 20 L start / 5 L stop; initial 100 s max, adjustable after supervised flow test. Aoycocr Smart Life plugs .44/.45: confirm physical mapping, local protocol 3.3 and countdown DP; local keys via USB only. Plug power restoration OFF; verify countdown with motor disconnected before enabling, and verify intake/dry-run protection before unattended use. Reuse existing produced/transferred water counters. Compile and field verification pending; no OTA publication.
 

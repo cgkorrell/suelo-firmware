@@ -1,3 +1,6 @@
+## 0.10.21 — 2027-01-01
+- Permit explicit AWG pump provisioning through the existing authenticated MQTT command path as well as USB, without echoing keys. Keep disabled/confirmed-OFF requirements for reconfiguration; do not retain credential commands. Existing MQTT transport and plug-side countdown unchanged. Candidate pending compilation and field verification.
+
 ## 0.10.20 — 2027-01-01
 - AWG local Tuya 3.3 pump control adapted from Marin; per-device USB provisioning, verified relay and local countdown, configurable weight thresholds and boot OFF verification. Hold existing water accounting during a pump cycle, save baseline before start and reconcile settled weight afterward. No SUP1 or cloud schema changes. Candidate pending compile and supervised field verification.
 

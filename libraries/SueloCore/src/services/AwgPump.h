@@ -183,7 +183,7 @@ public:
     out.printf("PUMP configured=%d ip=%s protocol=3.3 auto=%d state=%s relay_known=%d relay_on=%d timer_dp=%u timer_known=%d tested=%d reason=%s\n",configured(),configured()?cfg.ip:defaultIp,p.enabled,PumpPolicy::name(p.state),p.known,p.relay,unsigned(cfg.timerDp),p.timerKnown,p.tested,p.reason);
     out.printf("PUMP_LIMITS start_ml=%lu stop_ml=%lu max_s=%lu accounting_hold=%d\n",(unsigned long)p.limits.startMl,(unsigned long)p.limits.stopMl,(unsigned long)p.limits.maxS,p.hold);
   }
-  void command(const char* c,Print& out,bool local,bool pause){
+  void command(const char* c,Print& out,bool pause){
     if(!strcmp(c,"status")){status(out);return;}
     if(!strcmp(c,"off")){
       if(!configured()){out.println("PUMP not configured");return;}
@@ -192,7 +192,8 @@ public:
     }
     if(pause){out.println("PUMP unavailable during OTA");return;}
     if(!strncmp(c,"configure ",10)){
-      if(!local||(configured()&&(p.enabled||!p.idleOff()))){out.println("PUMP configure: USB only; disable and verify OFF first");return;}
+      // Explicit provisioning through existing USB or authenticated MQTT command path; never echo credentials.
+      if(configured()&&(p.enabled||!p.idleOff())){out.println("PUMP configure: disable and verify OFF first");return;}
       Config next{};unsigned dp=0;char extra;
       if(sscanf(c+10,"%15s %63s %16s %u %c",next.ip,next.id,next.key,&dp,&extra)!=4||dp<2||dp>255){out.println("PUMP configure rejected");return;}
       next.timerDp=uint8_t(dp);
@@ -200,7 +201,7 @@ public:
       if(!next.valid()||!apply(next)){out.println("PUMP configure rejected");return;}
       p=PumpPolicy{};p.limits=next.limits;out.println("PUMP configured; auto disabled; verifying OFF");return;
     }
-    if(!configured()){out.println("PUMP not configured; USB provisioning required");return;}
+    if(!configured()){out.println("PUMP not configured; provision via USB or private MQTT");return;}
     if(!strcmp(c,"test")){
       out.println(p.test(millis())?"PUMP 10-second local timer test requested; motor must be disconnected":"PUMP test rejected; need disabled, confirmed OFF and timer DP");return;
     }
@@ -216,7 +217,7 @@ public:
       next.limits={uint32_t(start),uint32_t(stop),uint32_t(seconds)};
       out.println(next.limits.valid()&&apply(next)?"PUMP limits saved":"PUMP limits rejected");return;
     }
-    out.println("pump status | off | test | auto | limits START_ML STOP_ML MAX_S | configure IP ID KEY TIMER_DP (USB only)");
+    out.println("pump status | off | test | auto | limits START_ML STOP_ML MAX_S | configure IP ID KEY TIMER_DP (private MQTT or USB; never retain)");
   }
 };
 }

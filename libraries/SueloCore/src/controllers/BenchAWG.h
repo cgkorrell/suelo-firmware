@@ -95,7 +95,7 @@ public:
     if(enableLan){mqtt=new(std::nothrow) AwgMqttService;if(mqtt&&!mqtt->begin(id,firmwareVersion,firmwareBuild,network)){delete mqtt;mqtt=nullptr;}if(!mqtt)console.println("AWG MQTT unavailable; control unaffected");console.attach(mqtt);}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     console.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.20 | INTEGRATION CANDIDATE\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.21 | INTEGRATION CANDIDATE\n",id,firmwareVersion,(unsigned long)firmwareBuild);
     console.println("ZAF heartbeat automatic; no production request at boot. Native protection retained.");
     console.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -782,7 +782,7 @@ private:
   void report(){char text[900]{};formatStatus(text,sizeof text);console.print(text);}
   void serviceDiag(){
     switch(diagStep++){
-      case 1: console.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.20 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: console.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.21 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus(console);hx.printStatus(console);break;
       case 9: printAWGControl();break;
@@ -799,7 +799,7 @@ private:
     "Commands (newline): help, status, diag [on/off], log quiet/normal/debug, inventory, telemetry on/off | telemetry interval SECONDS\n"
     "start | stop | reboot | reset | bench reboot (physically isolated only)\n"
     "water status | water seed MILLILITERS (manual cumulative production/transfer initialization)\n"
-    "pump status | off | test | auto | limits START_ML STOP_ML MAX_S | configure IP ID KEY TIMER_DP (USB only)\n"
+    "pump status | off | test | auto | limits START_ML STOP_ML MAX_S | configure IP ID KEY TIMER_DP (private MQTT or USB; never retain)\n"
     "auto on/off/status/config/limits/save | auto set KEY VALUE\n"
     "sensor offset ROLE VALUE | sensor offsets | sensor save\n"
     "auto fan low/med/high/reset | auto drain [on/off] | auto defrost\n"
@@ -848,7 +848,7 @@ private:
   void command(const char* line){
     console.printf("CMD seq=%lu uptime_ms=%lu\n",(unsigned long)++commandCount,(unsigned long)millis());
     // OTA commands precede all production-transition and maintenance gates.
-    if(!strncmp(line,"pump ",5)){pump.command(line+5,console,!console.active(),maintenance||bootPending);return;}
+    if(!strncmp(line,"pump ",5)){pump.command(line+5,console,maintenance||bootPending);return;}
     if(!strcmp(line,"ota status")){otaStatus();return;}
     if(!strcmp(line,"ota check")){requestOta(false);return;}
     if(!strcmp(line,"ota update")){requestOta(true);return;}
@@ -910,7 +910,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))console.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime(console);
     else if(!strcmp(line,"time sync"))console.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.20 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.21 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"inventory")){console.println("JTMP:");tmp.printInventory(console);}
     else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))console.println(calibrationAllowed()&&hx.tare()?"Tare started":"Rejected: confirmed standby and idle HX required");
