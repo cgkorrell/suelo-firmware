@@ -1,3 +1,6 @@
+## Jan 1 — AWG 81901 pump candidate
+- Rancho 7 US gallon containers: approved 20 L start / 5 L stop; initial 100 s max, adjustable after supervised flow test. Aoycocr Smart Life plugs .44/.45: confirm physical mapping, local protocol 3.3 and countdown DP; local keys via USB only. Plug power restoration OFF; verify countdown with motor disconnected before enabling, and verify intake/dry-run protection before unattended use. Reuse existing produced/transferred water counters. Compile and field verification pending; no OTA publication.
+
 ## Dec 31 — PMON 10501 simplification candidate
 - Field 10401: SD/HTTPS failures under memory pressure, SD recovered after reboot; BMS2 offline. Candidate: five-sample SD batching, one cached checkpoint, single explicit temporary OTA task, existing SD TLS-memory retry, smaller RX stack, remove redundant serial reports. Preserve files/IDs and receiver schema; candidate pending compile/field verification. No publication requested by source commit. First OTA from 10401 remains memory-constrained.
 - Apply manual-only OTA and comparable simplification to other devices in their next substantive revisions; preserve current field firmware and equipment protections.

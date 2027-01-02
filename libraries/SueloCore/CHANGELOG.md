@@ -1,3 +1,6 @@
+## 0.10.20 — 2027-01-01
+- AWG local Tuya 3.3 pump control adapted from Marin; per-device USB provisioning, verified relay and local countdown, configurable weight thresholds and boot OFF verification. Hold existing water accounting during a pump cycle, save baseline before start and reconcile settled weight afterward. No SUP1 or cloud schema changes. Candidate pending compile and supervised field verification.
+
 ## 0.10.19 — 2027-01-01
 - Share EP48100 read-only driver with BMON; optional single-address channel and bounded discovery. Existing PMON dual-address behavior unchanged.
 - Add BMON MQTT identity and optional broker CA; other applications retain their existing configuration.

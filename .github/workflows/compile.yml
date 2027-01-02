@@ -39,6 +39,7 @@ jobs:
           arduino-cli lib install "OneWire@2.3.8"
           arduino-cli lib install "HX711 Arduino Library@0.7.5"
           arduino-cli lib install "PubSubClient@2.8"
+          arduino-cli lib install "ArduinoJson@7.4.2"
 
       - name: Install HMI graphics library
         if: matrix.app == 'HMI1'
@@ -123,6 +124,8 @@ jobs:
 
       - name: Test autonomous AWG policy
         run: |
+          g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_pump_policy.cpp -o /tmp/pump-test
+          /tmp/pump-test
           g++ -std=c++17 -Wall -Wextra -Werror -Ilibraries/SueloCore/src tests/host/test_auto_awg.cpp -o /tmp/awg-auto-test
           /tmp/awg-auto-test
           g++ -std=c++17 -Wall -Wextra -Werror tests/host/test_awg_mqtt_policy.cpp -o /tmp/awg-mqtt-test

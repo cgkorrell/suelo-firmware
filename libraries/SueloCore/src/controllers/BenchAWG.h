@@ -30,6 +30,7 @@
 #include "RecoveryInhibit.h"
 #include "SerialCommandBuffer.h"
 #include "AwgWaterAccounting.h"
+#include "../services/AwgPump.h"
 namespace suelo {
 struct AWGPins {int sda,scl,jtmp,hxDat,hxClk,sdCs,sdClk,sdMosi,sdMiso,zafTx,zafRx;};
 // Supervised autonomous control; always boots in manual mode.
@@ -87,14 +88,14 @@ public:
     if(!sheets.begin(id,network,sd,p.sdCs>=0,firmwareVersion,firmwareBuild))console.println("Sheets initialization failed");
     ota.enable(false); // AWG is command-driven only.
     if(!ota.begin(id,network,firmwareVersion,firmwareBuild))console.println("OTA check worker initialization failed");
-    installerReady=installer.begin(); restoreOta(id);restoreWater();
+    installerReady=installer.begin(); restoreOta(id);restoreWater();pump.begin(id);
     restoreServicePreferences(defaultSdOn);restoreAWGConfig();restoreTemperatureOffsets();
     if(p.sdCs>=0){if(!sd.begin(p.sdCs,p.sdClk,p.sdMosi,p.sdMiso))console.println("SD worker unavailable");else if(sdBootEnabled)sd.request(SdService::MOUNT);}
     if(enableLan){lan=new(std::nothrow) AwgLanService;if(lan&&!lan->begin(id,firmwareVersion,firmwareBuild)){delete lan;lan=nullptr;}if(!lan)console.printf("DEVICE=%s VERSION=%s BUILD=%lu LAN unavailable; control unaffected\n",id,firmwareVersion,(unsigned long)firmwareBuild);}
     if(enableLan){mqtt=new(std::nothrow) AwgMqttService;if(mqtt&&!mqtt->begin(id,firmwareVersion,firmwareBuild,network)){delete mqtt;mqtt=nullptr;}if(!mqtt)console.println("AWG MQTT unavailable; control unaffected");console.attach(mqtt);}
     sheets.setStorageEnabled(sdBootEnabled);if(sdBootEnabled)lastCloud=millis()-60000;
     console.printf("RESET reason=%d periodic_telemetry=%d\n",int(esp_reset_reason()),telemetry);
-    console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.12 | INTEGRATION CANDIDATE\n",id,firmwareVersion,(unsigned long)firmwareBuild);
+    console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.20 | INTEGRATION CANDIDATE\n",id,firmwareVersion,(unsigned long)firmwareBuild);
     console.println("ZAF heartbeat automatic; no production request at boot. Native protection retained.");
     console.println("Keep compressor/mains/actuator power isolated for initial regression. Disarm is NOT shutdown.");
     help();
@@ -120,7 +121,10 @@ public:
     zaf.update();if(zaf.pairPending())return;
     tmp.update();zaf.update();if(zaf.pairPending())return;
     hx.update(calibrationAllowed());zaf.update();if(zaf.pairPending())return;
-    serviceProduction();serviceAWG();trackOperating();serviceWaterAccounting();zaf.update();if(zaf.pairPending())return;
+    serviceProduction();serviceAWG();trackOperating();serviceWaterAccounting();
+    const bool weightReady=hx.calibrated()&&!hx.busy()&&hx.grams.fresh(3000)&&isfinite(hx.grams.value);
+    const bool baselineReady=weightReady&&water.baselineGrams!=INT32_MIN&&water.pendingGrams==INT32_MIN&&fabsf(hx.grams.value-water.baselineGrams)<25;
+    pump.service(weightReady,hx.grams.value,baselineReady,maintenance||bootPending,[this](){return saveWater();});zaf.update();if(zaf.pairPending())return;
     publishLan();publishMqtt();
     if(!maintenance&&!bootPending&&sheets.samplingEnabled()&&millis()-lastCloud>=60000){lastCloud=millis();cloudSample(false);}
     if(diagPeriodic&&!diagStep&&millis()-lastDiag>=300000)diagStep=1;
@@ -346,6 +350,7 @@ private:
   uint8_t systemCode()const{return maintenance?1:failedMaintenance?2:bootPending?3:uint8_t(control.state);}
   const char* systemName()const{return maintenance?"OTA_MAINTENANCE":failedMaintenance?"OTA_FAILED":bootPending?"OTA_BOOT_VALIDATION":AutoAWGPolicy::name(control.state);}
   AwgWaterAccounting water{};
+  AwgPump pump;
   bool waterDirty=false,powerLast=false,hxWasBusy=false;
   uint32_t lastWaterPersist=0,lastWaterSample=0,powerRemainder=0,sessionWaterMl=0;
   struct RateWindow {
@@ -384,7 +389,7 @@ private:
       water.pendingAt=0;waterDirty=true;
     }
     uint32_t now=millis();
-    if(hx.calibrated()&&hx.grams.fresh(6000)&&uint32_t(now-lastWaterSample)>=10000){
+    if(!pump.holdAccounting()&&hx.calibrated()&&hx.grams.fresh(6000)&&uint32_t(now-lastWaterSample)>=10000){
       lastWaterSample=now;
       float grams=hx.grams.value;
       if(isfinite(grams)&&grams>=-1000000&&grams<=1000000){
@@ -618,7 +623,7 @@ private:
     if((i.armed||zaf.arm())&&zaf.requestStandby())stopPowerIssued=true;
     else{stopPending=false;control.trip(AutoAWGPolicy::POWER,now);}
   }
-  bool calibrationAllowed(){return !startPowerPending&&!stopPending&&!control.owned()&&!autoEnablePending&&!maintenance&&!bootPending&&standbyIdle();}
+  bool calibrationAllowed(){return pump.safeForTare()&&!startPowerPending&&!stopPending&&!control.owned()&&!autoEnablePending&&!maintenance&&!bootPending&&standbyIdle();}
   bool requestReboot(bool isolated=false){
     // Explicit reboot is independent of telemetry, weighing and manifest checks.
     if(maintenance||bootPending){console.println("REBOOT rejected: OTA installation or boot validation active");return false;}
@@ -777,7 +782,7 @@ private:
   void report(){char text[900]{};formatStatus(text,sizeof text);console.print(text);}
   void serviceDiag(){
     switch(diagStep++){
-      case 1: console.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.12 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
+      case 1: console.printf("===== SUELO DIAGNOSTICS BEGIN =====\nDEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.20 RESET=%d UPTIME_MS=%lu\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild,int(esp_reset_reason()),(unsigned long)millis());break;
       case 2: sensorReport();break;
       case 3: zaf.printStatus(console);hx.printStatus(console);break;
       case 9: printAWGControl();break;
@@ -794,6 +799,7 @@ private:
     "Commands (newline): help, status, diag [on/off], log quiet/normal/debug, inventory, telemetry on/off | telemetry interval SECONDS\n"
     "start | stop | reboot | reset | bench reboot (physically isolated only)\n"
     "water status | water seed MILLILITERS (manual cumulative production/transfer initialization)\n"
+    "pump status | off | test | auto | limits START_ML STOP_ML MAX_S | configure IP ID KEY TIMER_DP (USB only)\n"
     "auto on/off/status/config/limits/save | auto set KEY VALUE\n"
     "sensor offset ROLE VALUE | sensor offsets | sensor save\n"
     "auto fan low/med/high/reset | auto drain [on/off] | auto defrost\n"
@@ -842,6 +848,7 @@ private:
   void command(const char* line){
     console.printf("CMD seq=%lu uptime_ms=%lu\n",(unsigned long)++commandCount,(unsigned long)millis());
     // OTA commands precede all production-transition and maintenance gates.
+    if(!strncmp(line,"pump ",5)){pump.command(line+5,console,!console.active(),maintenance||bootPending);return;}
     if(!strcmp(line,"ota status")){otaStatus();return;}
     if(!strcmp(line,"ota check")){requestOta(false);return;}
     if(!strcmp(line,"ota update")){requestOta(true);return;}
@@ -894,7 +901,7 @@ private:
     else if(!strcmp(line,"sheets off")){sheets.disable();console.println(savePreference("sheetson",false)?"Sheets OFF (persistent); SD logging continues if enabled; in-flight request may finish":"Sheets OFF (RAM only: NVS save failed)");}
     else if(!strcmp(line,"sheets test"))console.println(cloudSample(true)?"Sheets test queued":"Sheets test rejected: check config or SD enablement and queue");
     else if(!strcmp(line,"hx status"))hx.printStatus(console);
-    else if(!strcmp(line,"hx clear"))console.println(standbyIdle()&&hx.clear()?"HX saved calibration cleared":"Rejected: need standby, idle HX, and NVS");
+    else if(!strcmp(line,"hx clear"))console.println(pump.safeForTare()&&standbyIdle()&&hx.clear()?"HX saved calibration cleared":"Rejected: need standby, idle HX, and NVS");
     else if(!strncmp(line,"wifi ssid ",10))console.println(network.stageSSID(line+10)?"SSID staged":"SSID rejected");
     else if(!strncmp(line,"wifi password ",14))console.println(network.stagePassword(line+14)?"Password staged":"Password rejected");
     else if(!strcmp(line,"wifi save"))console.println(standbyIdle()&&!hx.busy()&&network.saveCredentials()?"WiFi saved; reset to apply":"Rejected: check standby, credentials, HX and NVS");
@@ -903,7 +910,7 @@ private:
     else if(!strcmp(line,"wifi reconnect"))console.println(network.reconnect()?"WiFi reconnect requested":"WiFi unavailable; check private config");
     else if(!strcmp(line,"time status"))network.printTime(console);
     else if(!strcmp(line,"time sync"))console.println(network.sync()?"NTP sync requested":"NTP request rejected: WiFi not connected");
-    else if(!strcmp(line,"version"))console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.12 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
+    else if(!strcmp(line,"version"))console.printf("DEVICE=%s VERSION=%s BUILD=%lu CORE=0.10.20 | on-demand OTA\n",diagDevice,firmwareVersion,(unsigned long)firmwareBuild);
     else if(!strncmp(line,"zaf ",4))zafCommand(line+4);
     else if(!strcmp(line,"inventory")){console.println("JTMP:");tmp.printInventory(console);}
     else if(!strcmp(line,"tare")||!strcmp(line,"hx tare"))console.println(calibrationAllowed()&&hx.tare()?"Tare started":"Rejected: confirmed standby and idle HX required");
